@@ -73,6 +73,7 @@ func init() {
 		},
 		Returns: "{ database: string, driver: string, columns: string[], rows: any[][], row_count: number, truncated: boolean }",
 	})
+	rpc.MarkSensitive("admin:dbQuery")
 	RegisterWithGroupAndMeta("dbExec", rpc.RoleAdmin, adminDBExec, &rpc.MethodMeta{
 		Name:    "admin:dbExec",
 		Summary: "Execute a SQL statement against the main or metrics database",
@@ -83,6 +84,7 @@ func init() {
 		},
 		Returns: "{ database: string, driver: string, rows_affected: number, last_insert_id: number | null }",
 	})
+	rpc.MarkSensitive("admin:dbExec")
 	RegisterWithGroupAndMeta("dbTables", rpc.RoleAdmin, adminDBTables, &rpc.MethodMeta{
 		Name:    "admin:dbTables",
 		Summary: "List tables in the main or metrics database",

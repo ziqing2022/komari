@@ -4,6 +4,7 @@ import * as React from "react";
 import * as RechartsPrimitive from "recharts";
 
 import { cn } from "@/lib/utils";
+import { sanitizeCssColor, sanitizeCssIdentifier } from "@/utils/sanitizeHtml";
 
 // Format: { THEME_NAME: CSS_SELECTOR }
 const THEMES = { light: "", dark: ".dark" } as const;
@@ -72,25 +73,29 @@ function ChartContainer({
 }
 
 const ChartStyle = React.memo(({ id, config }: { id: string; config: ChartConfig }) => {
+  const safeId = sanitizeCssIdentifier(id);
+
   const cssText = React.useMemo(() => {
     const colorConfig = Object.entries(config).filter(
       ([, itemConfig]) => itemConfig.theme || itemConfig.color
     );
 
-    if (!colorConfig.length) {
+    if (!colorConfig.length || !safeId) {
       return "";
     }
 
     return Object.entries(THEMES)
       .map(
         ([theme, prefix]) => `
-${prefix} [data-chart=${id}] {
+${prefix} [data-chart=${safeId}] {
 ${colorConfig
   .map(([key, itemConfig]) => {
-    const color =
+    const safeKey = sanitizeCssIdentifier(key);
+    const rawColor =
       itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ||
       itemConfig.color;
-    return color ? `  --color-${key}: ${color};` : null;
+    const safeColor = rawColor ? sanitizeCssColor(rawColor) : null;
+    return safeKey && safeColor ? `  --color-${safeKey}: ${safeColor};` : null;
   })
   .filter(Boolean)
   .join("\n")}
@@ -98,7 +103,7 @@ ${colorConfig
 `
       )
       .join("\n");
-  }, [config, id]);
+  }, [config, safeId]);
 
   if (!cssText) {
     return null;

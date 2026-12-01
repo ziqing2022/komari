@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import Tips from "@/components/ui/tips";
 import { SettingCardSwitch } from "@/components/admin/SettingCard";
 import { SelectOrInput } from "@/components/ui/select-or-input";
+import { sanitizeHtml } from "@/utils/sanitizeHtml";
 import { saveClientBilling } from "./api";
 
 export default function BillingButton({ node }: { node: NodeDetail }) {
@@ -100,7 +101,7 @@ export default function BillingButton({ node }: { node: NodeDetail }) {
 
             <Flex direction="column" gap="2">
               <label className="font-bold flex items-center gap-1">
-                {t("admin.nodeTable.billingCycle")} <Tips><span dangerouslySetInnerHTML={{ __html: t("admin.nodeTable.billingCycleTips") }}></span></Tips>
+                {t("admin.nodeTable.billingCycle")} <Tips><span dangerouslySetInnerHTML={{ __html: sanitizeHtml(t("admin.nodeTable.billingCycleTips")) }}></span></Tips>
               </label>
               <SelectOrInput
                 options={[

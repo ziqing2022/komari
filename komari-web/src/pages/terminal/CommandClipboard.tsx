@@ -6,6 +6,7 @@ import {
   type CommandClipboard,
 } from "@/contexts/CommandClipboardContext";
 import { useTerminal } from "@/contexts/TerminalContext";
+import { secureRandomString } from "@/utils/random";
 import {
   Button,
   Card,
@@ -126,7 +127,7 @@ const AddButton = () => {
             <TextField.Root
               id="name"
               name="name"
-              defaultValue={Math.random().toString(36).substring(7)}
+              defaultValue={secureRandomString(6).toLowerCase()}
             />
             <label htmlFor="text">{t("common.content")}</label>
             <TextArea id="text" name="text" />

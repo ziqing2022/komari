@@ -31,23 +31,18 @@ export default function MetricsSettings() {
   const loading = settingsResult.loading;
   const setSettings = settingsResult.setData;
   // 与原来 useSettings 一致：保存失败也会把错误写进页面的 error（整页换成错误文字）
-  const [updateError, setUpdateError] = React.useState<string | null>(null);
-  const error = settingsErrorText(settingsResult.error) ?? updateError;
+  const error = settingsErrorText(settingsResult.error);
   const [saveError, setSaveError] = React.useState<string | null>(null);
   const saveMetricSettings = React.useCallback(
     async (changes: Partial<SettingsResponse>) => {
-      // 原来 updateMultipleSettings 提交的是合并后的完整设置
       const updatedSettings = { ...settings, ...changes };
-      // updateSettingsWithToast 的成功/失败 toast 与原来这里的文案相同；
-      // 需要重启（跳转迁移引导）时它不提示成功，借此判断是否重启
       let saved = false;
       try {
-        await updateSettingsWithToast(updatedSettings, (key) => {
+        await updateSettingsWithToast(changes, (key) => {
           if (key === "settings.settings_saved") saved = true;
           return t(key);
         });
       } catch (e) {
-        setUpdateError(e instanceof Error ? e.message : "Failed to update settings");
         setSaveError(e instanceof Error ? e.message : String(e));
         throw e;
       } finally {
@@ -68,6 +63,14 @@ export default function MetricsSettings() {
     // 加载中渲染真实卡片（默认值），每张设置卡画成同尺寸的色块；数据到达后原地淡入
     // 与 settings/_layout 内层同为 block 档；GapCollapse 默认收回的也是 SPACE.block
     <Flex direction="column" gap="4" className="km-page-admin-settings-metrics">
+    {saveError && (
+      <Callout.Root color="red" variant="surface">
+        <Callout.Icon>
+          <AlertTriangle size={16} />
+        </Callout.Icon>
+        <Callout.Text>{saveError}</Callout.Text>
+      </Callout.Root>
+    )}
     <SettingCardsLoading loading={loading}>
       <SettingCardLabel>{t("settings.metrics.title")}</SettingCardLabel>
       <DatabaseMaintenanceCard />
@@ -144,6 +147,11 @@ export default function MetricsSettings() {
             toast.error(t("settings.metrics.conns_invalid"));
             return;
           }
+          const idle = toNumber(settings.metric_max_idle_conns, 5);
+          if (idle > n) {
+            await saveMetricSettings({ metric_max_open_conns: n, metric_max_idle_conns: n });
+            return;
+          }
           await saveMetricSettings({ metric_max_open_conns: n });
         }}
       />
@@ -157,7 +165,8 @@ export default function MetricsSettings() {
         placeholder="5"
         OnSave={async (value) => {
           const n = parseInt(value, 10);
-          if (isNaN(n) || n < 0) {
+          const maxOpen = toNumber(settings.metric_max_open_conns, 25);
+          if (isNaN(n) || n < 0 || n > maxOpen) {
             toast.error(t("settings.metrics.conns_invalid"));
             return;
           }

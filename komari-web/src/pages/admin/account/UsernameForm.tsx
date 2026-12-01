@@ -11,9 +11,14 @@ export default function UsernameForm() {
   const { t } = useTranslation();
   const { account, loading } = useAccount();
   const [usernameSaving, setUsernameSaving] = React.useState(false);
+  const [usernameTwoFa, setUsernameTwoFa] = React.useState("");
 
   function handleSubmitUsernameChange(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (account?.["2fa_enabled"] && !usernameTwoFa.trim()) {
+      toast.error(t("account.otp_empty_error"));
+      return;
+    }
     setUsernameSaving(true);
     // 只看 HTTP 状态，不检查响应体的 status 字段
     api
@@ -22,6 +27,7 @@ export default function UsernameForm() {
         {
           uuid: account?.uuid,
           username: (event.currentTarget as HTMLFormElement).username.value,
+          ...(usernameTwoFa.trim() ? { "2fa_code": usernameTwoFa.trim() } : {}),
         },
         { expectSuccess: false },
       )
@@ -32,6 +38,7 @@ export default function UsernameForm() {
         throw error;
       })
       .then(() => {
+        setUsernameTwoFa("");
         toast.success(t("common.updated_successfully"));
       })
       .catch((error) => {
@@ -59,6 +66,19 @@ export default function UsernameForm() {
         name="username"
         defaultValue={account?.username}
       ></TextField.Root>
+      {account?.["2fa_enabled"] && (
+        <>
+          <label htmlFor="username_2fa_code">{t("account.enter_2fa_code")}</label>
+          <TextField.Root
+            className="max-w-128"
+            id="username_2fa_code"
+            name="2fa_code"
+            value={usernameTwoFa}
+            onChange={(e) => setUsernameTwoFa(e.target.value)}
+            placeholder="000000"
+          ></TextField.Root>
+        </>
+      )}
       <SavingButton saving={usernameSaving}>
         {t("account.change_username_button")}
       </SavingButton>

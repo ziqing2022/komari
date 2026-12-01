@@ -110,7 +110,7 @@ func registerAdminRoutes(r *gin.Engine) {
 	{
 		theme.GET("/list", admin.ListThemes)
 		theme.POST("/delete", admin.DeleteTheme)
-		theme.GET("/set", admin.SetTheme)
+		theme.POST("/set", admin.SetTheme)
 		theme.POST("/update", admin.UpdateTheme)
 		theme.POST("/import", admin.ImportTheme)
 		theme.POST("/settings", admin.UpdateThemeSettings)
@@ -139,7 +139,7 @@ func registerAdminRoutes(r *gin.Engine) {
 		cronGroup.POST("", api.RequireSensitive2FA(), admin.CreateCronTask)
 		cronGroup.PUT("/:id", api.RequireSensitive2FA(), admin.UpdateCronTask)
 		cronGroup.DELETE("/:id", api.RequireSensitive2FA(), admin.DeleteCronTask)
-		cronGroup.POST("/:id/toggle", admin.ToggleCronTask)
+		cronGroup.POST("/:id/toggle", api.RequireSensitive2FA(), admin.ToggleCronTask)
 		cronGroup.POST("/:id/run", api.RequireSensitive2FA(), admin.RunCronTask)
 		cronGroup.GET("/:id/logs", admin.GetCronTaskLogs)
 	}
@@ -153,7 +153,7 @@ func registerAdminRoutes(r *gin.Engine) {
 		tunnelGroup.POST("", api.RequireSensitive2FA(), admin.CreateTunnel)
 		tunnelGroup.PUT("/:id", api.RequireSensitive2FA(), admin.UpdateTunnel)
 		tunnelGroup.DELETE("/:id", api.RequireSensitive2FA(), admin.DeleteTunnel)
-		tunnelGroup.POST("/:id/toggle", admin.ToggleTunnel)
+		tunnelGroup.POST("/:id/toggle", api.RequireSensitive2FA(), admin.ToggleTunnel)
 	}
 
 	// oauth2 绑定走重定向，保留 REST handler。
@@ -185,8 +185,6 @@ func registerAdminRoutes(r *gin.Engine) {
 		settings.POST("/xtermjs", jsonRpc.Bind("admin:setXtermjsSettings", jsonRpc.WithMessage("settings saved")))
 		settings.POST("/oidc", jsonRpc.Bind("admin:setOidcProvider"))
 		settings.GET("/oidc", jsonRpc.Bind("admin:getOidcProvider", jsonRpc.WithQuery("provider")))
-		settings.POST("/message-sender", jsonRpc.Bind("admin:setMessageSenderProvider"))
-		settings.GET("/message-sender", jsonRpc.Bind("admin:getMessageSenderProvider", jsonRpc.WithQuery("provider")))
 	}
 
 	// database storage inspection and maintenance
@@ -273,13 +271,6 @@ func registerAdminRoutes(r *gin.Engine) {
 		notificationGroup.POST("/offline/edit", jsonRpc.Bind("admin:editOfflineNotification"))
 		notificationGroup.POST("/offline/enable", jsonRpc.Bind("admin:enableOfflineNotification"))
 		notificationGroup.POST("/offline/disable", jsonRpc.Bind("admin:disableOfflineNotification"))
-		loadAlert := notificationGroup.Group("/load")
-		{
-			loadAlert.GET("/", jsonRpc.Bind("admin:getAllLoadNotifications"))
-			loadAlert.POST("/add", jsonRpc.Bind("admin:addLoadNotification"))
-			loadAlert.POST("/delete", jsonRpc.Bind("admin:deleteLoadNotification"))
-			loadAlert.POST("/edit", jsonRpc.Bind("admin:editLoadNotification"))
-		}
 	}
 
 	// ping tasks

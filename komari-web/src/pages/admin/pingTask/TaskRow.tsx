@@ -54,6 +54,19 @@ const TaskRow = ({
     interval: task.interval || 60,
   });
 
+  React.useEffect(() => {
+    if (!editOpen) {
+      setForm({
+        name: task.name || "",
+        type: task.type || "icmp",
+        target: task.target || "",
+        clients: task.clients || [],
+        default_on: task.default_on || false,
+        interval: task.interval || 60,
+      });
+    }
+  }, [task, editOpen]);
+
   const submitEdit = (newForm: typeof form) => {
     setEditSaving(true);
     postPingTask(

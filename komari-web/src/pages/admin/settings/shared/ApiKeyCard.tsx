@@ -3,6 +3,7 @@ import { Button } from "@radix-ui/themes";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { secureRandomString } from "@/utils/random";
 import { saveSettings } from "./request";
 
 const KEY_CHARS =
@@ -36,11 +37,7 @@ export function ApiKeyCard({
 
   // 处理生成按钮点击
   const handleGenerateApiKey = () => {
-    let result = prefix;
-    for (let i = 0; i < length; i++) {
-      result += KEY_CHARS.charAt(Math.floor(Math.random() * KEY_CHARS.length));
-    }
-    setApiValues(result);
+    setApiValues(prefix + secureRandomString(length, KEY_CHARS));
   };
 
   // 初始化API值

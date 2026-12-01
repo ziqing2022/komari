@@ -28,6 +28,7 @@ export default function GeneralSettings() {
   const [geoip_testResult, setGeoipTestResult] = React.useState<string | null>(
     null
   );
+  const [geoipTestIp, setGeoipTestIp] = React.useState("");
   if (error) {
     return <Text color="red">{error}</Text>;
   }
@@ -105,20 +106,27 @@ export default function GeneralSettings() {
         description={t("settings.geoip.test_description")}
       >
         <Flex className="w-full gap-2" direction="column">
-          <TextField.Root placeholder="1.1.1.1 or 2606:4700:4700::1111"></TextField.Root>
+          <TextField.Root
+            placeholder="1.1.1.1 or 2606:4700:4700::1111"
+            value={geoipTestIp}
+            onChange={(e) => setGeoipTestIp(e.target.value)}
+          />
           <div>
             <Button
               variant="solid"
               onClick={async () => {
-                const ip = (
-                  document.querySelector(
-                    "input[placeholder]"
-                  ) as HTMLInputElement
-                ).value;
-                const data = await getJsonBody<any>(`/api/admin/test/geoip?ip=${ip}`);
-                setGeoipTestResult(
-                  JSON.stringify(data.data, null, 2) || t("common.no_results")
-                );
+                const ip = geoipTestIp.trim();
+                if (!ip) return;
+                try {
+                  const data = await getJsonBody<any>(
+                    `/api/admin/test/geoip?ip=${encodeURIComponent(ip)}`,
+                  );
+                  setGeoipTestResult(
+                    JSON.stringify(data.data, null, 2) || t("common.no_results"),
+                  );
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : t("common.error"));
+                }
               }}
             >
               {t("settings.geoip.test_button")}

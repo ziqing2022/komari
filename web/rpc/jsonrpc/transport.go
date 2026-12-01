@@ -88,6 +88,12 @@ func headerOrQueryTwoFACode(c *gin.Context) string {
 	return ""
 }
 
+const (
+	maxRPCWebSocketReadBytes = 2 << 20 // 2 MiB per WebSocket RPC frame
+	maxRPCPostBodyBytes      = 4 << 20 // 4 MiB per HTTP POST RPC request
+	maxRPCBatchSize          = 100
+)
+
 func serveWebSocket(c *gin.Context) {
 	conn, err := api.UpgradeSafeConn(c, api.EnableWebSocketCompression)
 	if err != nil {
@@ -95,6 +101,9 @@ func serveWebSocket(c *gin.Context) {
 		return
 	}
 	defer conn.Close()
+	if rawConn := conn.GetConn(); rawConn != nil {
+		rawConn.SetReadLimit(maxRPCWebSocketReadBytes)
+	}
 
 	meta := buildContextMeta(c)
 	for {
@@ -119,14 +128,24 @@ func serveWebSocket(c *gin.Context) {
 }
 
 func servePost(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRPCPostBodyBytes)
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			c.JSON(http.StatusRequestEntityTooLarge, rpc.ErrorResponse(nil, rpc.InvalidRequest, "request body too large", nil))
+			return
+		}
 		c.JSON(http.StatusBadRequest, rpc.ErrorResponse(nil, rpc.ParseError, "read body error", err.Error()))
 		return
 	}
 	requests, jerr := rpc.ParseRequests(body)
 	if jerr != nil {
 		c.JSON(http.StatusBadRequest, jerr.Response())
+		return
+	}
+	if len(requests) > maxRPCBatchSize {
+		c.JSON(http.StatusBadRequest, rpc.ErrorResponse(nil, rpc.InvalidRequest, "batch size limit exceeded", nil))
 		return
 	}
 	meta := buildContextMeta(c)

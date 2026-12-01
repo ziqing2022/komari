@@ -144,6 +144,12 @@ const CronContent = () => {
   const [run2FaCode, setRun2FaCode] = useState("");
   const [running, setRunning] = useState(false);
 
+  // Toggle confirmation & 2FA
+  const [toggleDialogOpen, setToggleDialogOpen] = useState(false);
+  const [taskToToggle, setTaskToToggle] = useState<CronTask | null>(null);
+  const [toggle2FaCode, setToggle2FaCode] = useState("");
+  const [toggling, setToggling] = useState(false);
+
   // Logs modal
   const [logsDialogOpen, setLogsDialogOpen] = useState(false);
   const [selectedTaskLogs, setSelectedTaskLogs] = useState<CronLog[]>([]);
@@ -156,11 +162,17 @@ const CronContent = () => {
   const logsAbortRef = useRef<AbortController | null>(null);
   const logsReqSeqRef = useRef(0);
 
-  const LOCAL_STORAGE_KEY = "komari_cron_tasks";
-  const LOCAL_STORAGE_INIT_KEY = "komari_cron_initialized";
+  const LEGACY_STORAGE_KEYS = ["komari_cron_tasks", "komari_cron_initialized"];
 
-  // Fetch 2FA status matching exec.tsx and useTerminalPage
+  // Clear any legacy localStorage script cache and fetch 2FA status
   useEffect(() => {
+    for (const k of LEGACY_STORAGE_KEYS) {
+      try {
+        localStorage.removeItem(k);
+      } catch {
+        // ignore storage errors
+      }
+    }
     fetch("/api/me")
       .then((res) => res.json())
       .then((data) => {
@@ -171,39 +183,6 @@ const CronContent = () => {
         setTwoFaEnabled(false);
       });
   }, []);
-
-  const getDefaultTasks = (): CronTask[] => [
-    {
-      id: "cron-1",
-      name: "清理系统临时缓存与日志",
-      command: "journalctl --vacuum-time=3d && rm -rf /tmp/*.log",
-      schedule_type: "preset",
-      interval_minutes: 1440,
-      target_nodes: ["all"],
-      enabled: true,
-      last_run_at: new Date(Date.now() - 3600 * 1000 * 4).toISOString(),
-      last_exit_code: 0,
-      last_result: "Vacuumed 45.2M logs from /var/log/journal. Cleaned temporary files.",
-      next_run_at: new Date(Date.now() + 3600 * 1000 * 20).toISOString(),
-      created_at: new Date(Date.now() - 86400 * 1000 * 7).toISOString(),
-      updated_at: new Date(Date.now() - 3600 * 1000 * 4).toISOString(),
-    },
-    {
-      id: "cron-2",
-      name: "检查磁盘与分区空间告警",
-      command: "df -h | awk '$5 > 85 {print $0}'",
-      schedule_type: "preset",
-      interval_minutes: 60,
-      target_nodes: ["all"],
-      enabled: true,
-      last_run_at: new Date(Date.now() - 1000 * 60 * 15).toISOString(),
-      last_exit_code: 0,
-      last_result: "All filesystems within normal threshold (<85%).",
-      next_run_at: new Date(Date.now() + 1000 * 60 * 45).toISOString(),
-      created_at: new Date(Date.now() - 86400 * 1000 * 3).toISOString(),
-      updated_at: new Date(Date.now() - 1000 * 60 * 15).toISOString(),
-    },
-  ];
 
   const sanitizeTaskNextRun = (task: CronTask): CronTask => {
     if (!task.enabled) {
@@ -229,69 +208,35 @@ const CronContent = () => {
     return task;
   };
 
-  // Fetch Tasks with robust API and localStorage sync
+  // Fetch Tasks from backend API without persisting scripts to localStorage
   const loadTasks = async () => {
     setLoading(true);
-    let apiErrorMsg = "";
     try {
       const res = await fetch("/api/admin/cron");
-      if (res.ok) {
-        const json = await res.json();
-        let loadedTasks: CronTask[] | null = null;
-        if (Array.isArray(json?.tasks)) {
-          loadedTasks = json.tasks;
-        } else if (Array.isArray(json?.data)) {
-          loadedTasks = json.data;
-        } else if (Array.isArray(json?.data?.tasks)) {
-          loadedTasks = json.data.tasks;
-        }
-
-        if (loadedTasks !== null) {
-          const calibratedTasks = loadedTasks.map(sanitizeTaskNextRun);
-          setTasks(calibratedTasks);
-          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(calibratedTasks));
-          localStorage.setItem(LOCAL_STORAGE_INIT_KEY, "true");
-          return;
-        }
-      } else {
-        apiErrorMsg = `HTTP ${res.status}`;
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
       }
+      const json = await res.json();
+      let loadedTasks: CronTask[] | null = null;
+      if (Array.isArray(json?.tasks)) {
+        loadedTasks = json.tasks;
+      } else if (Array.isArray(json?.data)) {
+        loadedTasks = json.data;
+      } else if (Array.isArray(json?.data?.tasks)) {
+        loadedTasks = json.data.tasks;
+      }
+
+      if (loadedTasks !== null) {
+        setTasks(loadedTasks.map(sanitizeTaskNextRun));
+        return;
+      }
+      setTasks([]);
     } catch (e: any) {
-      apiErrorMsg = e?.message || "network error";
-      console.warn("Failed to load cron tasks from API, trying fallback storage", e);
+      console.warn("Failed to load cron tasks from API", e);
+      toast.error(t("cron.loadFailed", `加载定时任务失败（${e?.message || "network error"}）`));
     } finally {
       setLoading(false);
     }
-
-    if (apiErrorMsg) {
-      toast.error(t("cron.loadFailed", `加载定时任务失败（${apiErrorMsg}），显示本地缓存`));
-    }
-
-    // Fallback: Read from localStorage if API is temporarily unavailable
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
-      const isInitialized = localStorage.getItem(LOCAL_STORAGE_INIT_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          const calibratedTasks = parsed.map(sanitizeTaskNextRun);
-          setTasks(calibratedTasks);
-          return;
-        }
-      }
-      if (isInitialized === "true") {
-        setTasks([]);
-        return;
-      }
-    } catch (e) {
-      console.warn("Error reading tasks from localStorage", e);
-    }
-
-    // First-time visit fallback only
-    const initial = getDefaultTasks().map(sanitizeTaskNextRun);
-    setTasks(initial);
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(initial));
-    localStorage.setItem(LOCAL_STORAGE_INIT_KEY, "true");
   };
 
   useEffect(() => {
@@ -418,14 +363,11 @@ const CronContent = () => {
       const rawSavedTask: CronTask = resData.task || resData.data?.task || resData.data || updatedItem;
       const savedTask: CronTask = sanitizeTaskNextRun(rawSavedTask);
 
-      setTasks((prev) => {
-        const nextTasks = editingTask
+      setTasks((prev) =>
+        editingTask
           ? prev.map((t) => (t.id === editingTask.id ? { ...t, ...savedTask } : t))
-          : [savedTask, ...prev];
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(nextTasks));
-        localStorage.setItem(LOCAL_STORAGE_INIT_KEY, "true");
-        return nextTasks;
-      });
+          : [savedTask, ...prev]
+      );
 
       setEditDialogOpen(false);
       setForm2FaCode("");
@@ -442,23 +384,31 @@ const CronContent = () => {
   };
 
   // Toggle Enable/Pause
-  const handleToggleStatus = async (task: CronTask) => {
+  const performToggleStatus = async (task: CronTask, clean2FaCode = "") => {
     const nextStatus = !task.enabled;
     const targetId = task.id;
+    setToggling(true);
 
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (clean2FaCode) {
+        headers["X-2FA-Code"] = clean2FaCode;
+      }
       const res = await fetch(`/api/admin/cron/${encodeURIComponent(targetId)}/toggle`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: nextStatus }),
+        headers,
+        body: JSON.stringify({
+          enabled: nextStatus,
+          ...(clean2FaCode ? { "2fa_code": clean2FaCode } : {}),
+        }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.message || "更新状态失败");
+        throw new Error(err.message || (res.status === 401 ? "2FA 验证码错误" : "更新状态失败"));
       }
       setTasks((prev) => {
         const now = Date.now();
-        const updated = prev.map((item) => {
+        return prev.map((item) => {
           if (item.id !== targetId) return item;
           const intervalMs = Math.max(1, Number(item.interval_minutes) || 30) * 60 * 1000;
           let nextRun = item.next_run_at;
@@ -474,16 +424,38 @@ const CronContent = () => {
             updated_at: new Date().toISOString()
           };
         });
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
-        localStorage.setItem(LOCAL_STORAGE_INIT_KEY, "true");
-        return updated;
       });
+      setToggleDialogOpen(false);
+      setToggle2FaCode("");
+      setTaskToToggle(null);
       toast.success(t("cron.statusUpdated", "任务状态已更新"));
       loadTasks();
     } catch (e: any) {
       console.warn("API toggle error:", e);
       toast.error(e.message || "更新状态失败");
+    } finally {
+      setToggling(false);
     }
+  };
+
+  const handleToggleStatus = (task: CronTask) => {
+    if (twoFaEnabled) {
+      setTaskToToggle(task);
+      setToggle2FaCode("");
+      setToggleDialogOpen(true);
+      return;
+    }
+    void performToggleStatus(task);
+  };
+
+  const handleConfirmToggle = () => {
+    if (!taskToToggle) return;
+    const clean2FaCode = toggle2FaCode.replace(/[\s-]/g, "").trim();
+    if (twoFaEnabled && !clean2FaCode) {
+      toast.error(t("account.otp_empty_error", "请输入动态口令"));
+      return;
+    }
+    void performToggleStatus(taskToToggle, clean2FaCode);
   };
 
   // Trigger Immediate Run
@@ -529,7 +501,7 @@ const CronContent = () => {
 
       setTasks((prev) => {
         const now = new Date();
-        const updated = prev.map((item) => {
+        return prev.map((item) => {
           if (item.id !== targetId) return item;
           const intervalMs = Math.max(1, Number(item.interval_minutes) || 30) * 60 * 1000;
           const nextRunAt = updatedTask?.next_run_at || (item.enabled ? new Date(now.getTime() + intervalMs).toISOString() : null);
@@ -542,8 +514,6 @@ const CronContent = () => {
             updated_at: now.toISOString(),
           };
         });
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
-        return updated;
       });
 
       setRunDialogOpen(false);
@@ -596,12 +566,7 @@ const CronContent = () => {
         throw new Error(errorData.message || (res.status === 401 ? "2FA 验证码错误" : `删除失败 (${res.status})`));
       }
 
-      setTasks((prev) => {
-        const remaining = prev.filter((item) => item.id !== targetId);
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(remaining));
-        localStorage.setItem(LOCAL_STORAGE_INIT_KEY, "true");
-        return remaining;
-      });
+      setTasks((prev) => prev.filter((item) => item.id !== targetId));
 
       setDeleteDialogOpen(false);
       setDelete2FaCode("");
@@ -1449,6 +1414,41 @@ const CronContent = () => {
           <Flex justify="end" className="mt-4">
             <Button variant="soft" onClick={() => setLogsDialogOpen(false)}>
               {t("common.close", "关闭")}
+            </Button>
+          </Flex>
+        </Dialog.Content>
+      </Dialog.Root>
+
+      {/* Toggle 2FA Dialog */}
+      <Dialog.Root open={toggleDialogOpen} onOpenChange={setToggleDialogOpen}>
+        <Dialog.Content style={{ maxWidth: 420 }}>
+          <Dialog.Title>
+            {taskToToggle?.enabled ? t("common.disable", "暂停任务") : t("common.enable", "启用任务")}
+          </Dialog.Title>
+          <Dialog.Description size="2" color="gray" className="mb-4">
+            {t("cron.toggle2FaDesc", "切换定时任务状态需要验证 2FA 动态验证码")}
+          </Dialog.Description>
+          {taskToToggle && (
+            <div className="mb-3 text-sm font-medium">{taskToToggle.name}</div>
+          )}
+          <div className="mb-4">
+            <Text as="label" size="2" weight="bold" color="amber" className="block mb-1">
+              {t("account.enter_2fa_code", "2FA 动态验证码")} *
+            </Text>
+            <TextField.Root
+              placeholder="000000"
+              value={toggle2FaCode}
+              maxLength={6}
+              onChange={(e) => setToggle2FaCode(e.target.value)}
+            />
+          </div>
+          <Flex gap="3" justify="end">
+            <Button variant="soft" color="gray" onClick={() => setToggleDialogOpen(false)} disabled={toggling}>
+              {t("common.cancel", "取消")}
+            </Button>
+            <Button onClick={handleConfirmToggle} disabled={toggling}>
+              {toggling && <RefreshCw className="w-4 h-4 mr-1 animate-spin" />}
+              {t("common.confirm", "确认")}
             </Button>
           </Flex>
         </Dialog.Content>

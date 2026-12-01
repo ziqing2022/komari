@@ -197,6 +197,9 @@ func setOfflineNotificationEnable(ctx context.Context, req *rpc.JsonRpcRequest, 
 	if err := req.BindParams(&uuids); err != nil {
 		return rpc.MakeError(rpc.InvalidParams, "Invalid request body: "+err.Error(), nil)
 	}
+	if len(uuids) == 0 {
+		return nil
+	}
 	notifications := make([]models.OfflineNotification, 0, len(uuids))
 	for _, uuid := range uuids {
 		notifications = append(notifications, models.OfflineNotification{Client: uuid, Enable: enable})

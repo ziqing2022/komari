@@ -34,7 +34,7 @@ export async function fetchInstalledThemes(): Promise<Theme[]> {
 }
 
 export const setThemeActive = (themeShort: string) =>
-  withHttpStatusError(api.get(`/api/admin/theme/set?theme=${themeShort}`, { expectSuccess: false }));
+  withHttpStatusError(api.post(`/api/admin/theme/set?theme=${encodeURIComponent(themeShort)}`, undefined, { expectSuccess: false }));
 
 export const updateThemeFromSource = (themeShort: string) =>
   withServerMessage(

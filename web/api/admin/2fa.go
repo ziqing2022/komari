@@ -2,10 +2,12 @@ package admin
 
 import (
 	"image/png"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/komari-monitor/komari/database/accounts"
 	"github.com/komari-monitor/komari/database/auditlog"
+	"github.com/komari-monitor/komari/utils"
 	"github.com/komari-monitor/komari/web/api"
 	"github.com/pquerna/otp/totp"
 )
@@ -16,7 +18,7 @@ func Generate2FA(c *gin.Context) {
 		api.RespondError(c, 500, "Failed to generate 2FA: "+err.Error())
 		return
 	}
-	c.SetCookie("2fa_secret", secret, 1800, "/", "", false, true)
+	c.SetCookie("2fa_secret", secret, 1800, "/", "", utils.GetScheme(c) == "https", true)
 	c.Header("Content-Type", "image/png")
 	c.Writer.WriteHeader(200)
 	png.Encode(c.Writer, img)
@@ -37,17 +39,24 @@ func Enable2FA(c *gin.Context) {
 		api.RespondError(c, 400, "2FA secret or code not provided")
 		return
 	}
+	actor := c.GetString("uuid")
+	rateKey := "enable:" + actor
+	if _, ok := api.TwoFAAttemptLimiter.Allow(rateKey); !ok {
+		api.RespondError(c, http.StatusTooManyRequests, "Too many failed 2FA attempts, please try again later")
+		return
+	}
 	if !totp.Validate(code, secret) {
+		api.TwoFAAttemptLimiter.RecordFailure(rateKey)
 		api.RespondError(c, 400, "Invalid 2FA code")
 		return
 	}
+	api.TwoFAAttemptLimiter.Reset(rateKey)
 	err := accounts.Enable2Fa(uuid.(string), secret)
 	if err != nil {
 		api.RespondError(c, 500, "Failed to enable 2FA: "+err.Error())
 		return
 	}
-	c.SetCookie("2fa_secret", "", -1, "/", "", false, true)
-	actor := c.GetString("uuid")
+	c.SetCookie("2fa_secret", "", -1, "/", "", utils.GetScheme(c) == "https", true)
 	auditlog.Log(c.ClientIP(), actor, "2FA enabled: user="+auditlog.FormatUserUUID(actor), "warn")
 
 	api.RespondSuccess(c, "2FA enabled successfully")

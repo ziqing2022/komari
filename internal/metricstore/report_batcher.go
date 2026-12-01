@@ -38,12 +38,12 @@ var (
 
 const (
 	reportBatchInterval     = 3 * time.Second
-	reportBatchQueueSize    = 512
+	reportBatchQueueSize    = 4096
 	reportBatchMaxReports   = 128
-	maxPendingReportsCap    = 1024
+	maxPendingReportsCap    = 4096
 	pingBatchQueueSize      = 4096
 	pingBatchMaxRecords     = 128
-	maxPendingPingsCap      = 1024
+	maxPendingPingsCap      = 4096
 	reportBatchWriteTimeout = 10 * time.Second
 	// Longer gaps have no reliable per-bucket traffic attribution.
 	maxTrafficReportGap = 15 * time.Minute
@@ -300,14 +300,14 @@ func writePendingReports(ctx context.Context, pending *[]v2.Report) error {
 		writeCtx, cancel := context.WithTimeout(ctx, reportBatchWriteTimeout)
 		_, err := writeReportBatch(writeCtx, (*pending)[:batchSize])
 		cancel()
-		// Always advance *pending so a failed or timed-out batch does not cause memory explosion and perpetual retries.
-		*pending = (*pending)[batchSize:]
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
-			logger.Errorf("metricstore", "failed to write report batch of size %d: %v", batchSize, err)
+			logger.Errorf("metricstore", "failed to write report batch of size %d (keeping for retry): %v", batchSize, err)
+			break
 		}
+		*pending = (*pending)[batchSize:]
 	}
 	return firstErr
 }
@@ -330,13 +330,14 @@ func writePendingPingRecords(ctx context.Context, pending *[]models.PingRecord) 
 		writeCtx, cancel := context.WithTimeout(ctx, reportBatchWriteTimeout)
 		err := writePingRecords(writeCtx, (*pending)[:batchSize])
 		cancel()
-		*pending = (*pending)[batchSize:]
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
-			logger.Errorf("metricstore", "failed to write ping batch of size %d: %v", batchSize, err)
+			logger.Errorf("metricstore", "failed to write ping batch of size %d (keeping for retry): %v", batchSize, err)
+			break
 		}
+		*pending = (*pending)[batchSize:]
 	}
 	return firstErr
 }

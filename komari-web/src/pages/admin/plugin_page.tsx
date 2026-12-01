@@ -1,6 +1,7 @@
 import { Box, Callout } from "@radix-ui/themes";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { encodeSafePathSegments } from "@/utils/sanitizeHtml";
 
 // 插件注入的管理页面：iframe 内嵌插件目录里的静态 HTML。
 export default function PluginPage() {
@@ -8,14 +9,15 @@ export default function PluginPage() {
   const [params] = useSearchParams();
   const short = params.get("short");
   const file = params.get("file");
-  if (!short || !file) {
+  const encodedFile = file ? encodeSafePathSegments(file) : null;
+  if (!short || !encodedFile || short.includes("/") || short.includes("..")) {
     return (
       <Callout.Root>
         <Callout.Text>{t("plugin.page_missing_params", "Missing plugin page parameters")}</Callout.Text>
       </Callout.Root>
     );
   }
-  const src = `/api/admin/plugin/${encodeURIComponent(short)}/${file}`;
+  const src = `/api/admin/plugin/${encodeURIComponent(short)}/${encodedFile}`;
   // surface 层：进场落位已由外层 AdminPanelBar 按路由区块完成，这里不再叠一层 PageMotion（否则位移翻倍为 16px）。
   // 切换不同插件页（只改 query）时 iframe 原地换 src，不重挂载。
   return (

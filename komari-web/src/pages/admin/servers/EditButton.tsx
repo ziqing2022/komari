@@ -8,6 +8,7 @@ import { formatBytes, stringToBytes } from "@/utils/unitHelper";
 import Tips from "@/components/ui/tips";
 import { SettingCardCollapse, SettingCardSelect, SettingCardShortTextInput, SettingCardSwitch } from "@/components/admin/SettingCard";
 import { Collapse } from "@/components/motion";
+import { sanitizeHtml } from "@/utils/sanitizeHtml";
 import { editClient } from "./api";
 
 export default function EditButton({ node }: { node: NodeDetail }) {
@@ -107,7 +108,7 @@ export default function EditButton({ node }: { node: NodeDetail }) {
               </label>
               <Tips>
                 <span
-                  dangerouslySetInnerHTML={{ __html: t("common.tagsTips") }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeHtml(t("common.tagsTips")) }}
                 />
               </Tips>
             </label>

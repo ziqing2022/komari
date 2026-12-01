@@ -48,9 +48,11 @@ const ExecContent = () => {
     // 使用 useRef 来保存轮询相关的引用
     const pollingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const pollingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const pollSeqRef = useRef(0);
 
     // 清理轮询的函数
     const clearPolling = () => {
+        pollSeqRef.current += 1;
         if (pollingIntervalRef.current) {
             clearInterval(pollingIntervalRef.current);
             pollingIntervalRef.current = null;
@@ -74,9 +76,10 @@ const ExecContent = () => {
     const twoFaEnabled = !me.error && Boolean(me.data?.["2fa_enabled"]);
 
     // 轮询任务结果
-    const pollTaskResult = async (taskId: string) => {
+    const pollTaskResult = async (taskId: string, seq: number) => {
         try {
             const data = await fetchTaskResult(taskId);
+            if (pollSeqRef.current !== seq) return;
             let taskResults: TaskResult[] | undefined;
 
             // 支持旧格式和新格式
@@ -97,6 +100,7 @@ const ExecContent = () => {
                 }
             }
         } catch (err) {
+            if (pollSeqRef.current !== seq) return;
             console.error("轮询任务结果失败:", err);
             clearPolling();
         }
@@ -106,19 +110,21 @@ const ExecContent = () => {
     const startPolling = (taskId: string) => {
         // 先清理之前的轮询
         clearPolling();
+        const seq = pollSeqRef.current;
 
         setPolling(true);
 
         // 首次立即执行
-        pollTaskResult(taskId);
+        pollTaskResult(taskId, seq);
 
         // 设置定时轮询
         pollingIntervalRef.current = setInterval(() => {
-            pollTaskResult(taskId);
+            pollTaskResult(taskId, seq);
         }, 2000);
 
         // 60秒后停止轮询并设置为超时状态
         pollingTimeoutRef.current = setTimeout(() => {
+            if (pollSeqRef.current !== seq) return;
             // 将未完成的任务状态设置为超时
             setResults(prevResults =>
                 prevResults.map(result =>

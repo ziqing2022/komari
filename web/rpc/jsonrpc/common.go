@@ -47,13 +47,7 @@ func getPingStatsForNode(uuid string, pingTasks []models.PingTask) map[string]pi
 			return m
 		}
 	}
-	// 筛选属于该节点的任务
-	assigned := make([]models.PingTask, 0, 4)
-	for _, t := range pingTasks {
-		if t.AppliesToClient(uuid) {
-			assigned = append(assigned, t)
-		}
-	}
+	assigned := assignedPingTasks(uuid, pingTasks)
 	if len(assigned) == 0 {
 		empty := map[string]pingStat{}
 		pingStatsCache.Set(key, empty, cache.DefaultExpiration)
@@ -62,7 +56,68 @@ func getPingStatsForNode(uuid string, pingTasks []models.PingTask) map[string]pi
 	end := time.Now().UTC()
 	start := end.Add(-1 * time.Hour)
 	recs, err := metricstore.GetPingRecords(context.Background(), uuid, -1, start, end)
-	if err != nil || len(recs) == 0 {
+	if err != nil {
+		return map[string]pingStat{}
+	}
+	return computePingStatsFromRecords(uuid, assigned, recs)
+}
+
+func assignedPingTasks(uuid string, pingTasks []models.PingTask) []models.PingTask {
+	assigned := make([]models.PingTask, 0, 4)
+	for _, t := range pingTasks {
+		if t.AppliesToClient(uuid) {
+			assigned = append(assigned, t)
+		}
+	}
+	return assigned
+}
+
+func prefetchPingStatsForNodes(ctx context.Context, uuids []string, pingTasks []models.PingTask) {
+	if len(uuids) <= 1 || len(pingTasks) == 0 {
+		return
+	}
+	missing := false
+	for _, uuid := range uuids {
+		if uuid == "" {
+			continue
+		}
+		if _, ok := pingStatsCache.Get("pingstats:" + uuid); !ok {
+			missing = true
+			break
+		}
+	}
+	if !missing {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	end := time.Now().UTC()
+	start := end.Add(-1 * time.Hour)
+	recs, err := metricstore.GetPingRecords(ctx, "", -1, start, end)
+	if err != nil {
+		return
+	}
+	byClient := make(map[string][]models.PingRecord, len(uuids))
+	for _, r := range recs {
+		byClient[r.Client] = append(byClient[r.Client], r)
+	}
+	for _, uuid := range uuids {
+		if uuid == "" {
+			continue
+		}
+		key := "pingstats:" + uuid
+		if _, ok := pingStatsCache.Get(key); ok {
+			continue
+		}
+		assigned := assignedPingTasks(uuid, pingTasks)
+		computePingStatsFromRecords(uuid, assigned, byClient[uuid])
+	}
+}
+
+func computePingStatsFromRecords(uuid string, assigned []models.PingTask, recs []models.PingRecord) map[string]pingStat {
+	key := fmt.Sprintf("pingstats:%s", uuid)
+	if len(assigned) == 0 || len(recs) == 0 {
 		empty := map[string]pingStat{}
 		pingStatsCache.Set(key, empty, cache.DefaultExpiration)
 		return empty
@@ -407,6 +462,7 @@ func getNodesLatestStatus(ctx context.Context, req *rpc.JsonRpcRequest) (any, *r
 	}
 	selected := map[string]bool{}
 	if len(params.UUIDs) > 0 {
+		prefetchPingStatsForNodes(ctx, params.UUIDs, pingTasks)
 		for _, id := range params.UUIDs {
 			selected[id] = true
 		}
@@ -417,6 +473,11 @@ func getNodesLatestStatus(ctx context.Context, req *rpc.JsonRpcRequest) (any, *r
 		}
 		return respMap, nil
 	}
+	allUUIDs := make([]string, 0, len(latest))
+	for uuid := range latest {
+		allUUIDs = append(allUUIDs, uuid)
+	}
+	prefetchPingStatsForNodes(ctx, allUUIDs, pingTasks)
 	for uuid, rep := range latest {
 		appendOne(uuid, rep)
 	}
@@ -457,9 +518,7 @@ func getMe(ctx context.Context, _ *rpc.JsonRpcRequest) (any, *rpc.JsonRpcError) 
 		resp.SSOId = "client"
 		resp.SSOType = "client"
 		resp.Username = "client"
-		resp.UUID = meta.ClientToken
-		client, err := clients.GetClientUUIDByToken(meta.ClientToken)
-		if err != nil {
+		if client, err := clients.GetClientUUIDByToken(meta.ClientToken); err == nil {
 			resp.UUID = client
 		}
 		return resp, nil

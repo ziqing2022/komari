@@ -245,10 +245,12 @@ const BatchCommandDialog: React.FC<{
 
       toast.success(t("admin.batch.execDispatched", "批量任务已下发，正在接收执行结果..."));
 
-      // 开始轮询结果
+      // 开始轮询结果（单飞锁避免 2s 周期请求重叠积压）
       let attempts = 0;
+      let pollInFlight = false;
       pollingRef.current = setInterval(async () => {
-        if (pollRunIdRef.current !== runId) return;
+        if (pollRunIdRef.current !== runId || pollInFlight) return;
+        pollInFlight = true;
         attempts++;
         let allFinished = false;
         try {
@@ -272,6 +274,8 @@ const BatchCommandDialog: React.FC<{
           }
         } catch {
           // ignore transient poll error
+        } finally {
+          pollInFlight = false;
         }
 
         if (pollRunIdRef.current === runId && attempts >= 40) {

@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { Card, Switch } from "@radix-ui/themes";
 import { AnimatePresence, motion } from "motion/react";
 import { MOTION_TRANSITION, SKELETON_MOTION } from "@/lib/motion";
+import { sanitizeHtml } from "@/utils/sanitizeHtml";
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { useTranslation } from "react-i18next";
 import {
@@ -375,7 +376,7 @@ const MiniPingChart = ({
             <span className="text-sm font-medium">EWMA</span>
             <Tips mode="auto" side="top">
               <span
-                dangerouslySetInnerHTML={{ __html: t("chart.cutPeak_tips") }}
+                dangerouslySetInnerHTML={{ __html: sanitizeHtml(t("chart.cutPeak_tips")) }}
               />
             </Tips>
           </div>

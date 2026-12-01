@@ -4,6 +4,7 @@ import { motion } from "motion/react";
 import { useRPC2Call } from "@/contexts/RPC2Context";
 import { usePublicInfo } from "@/contexts/PublicInfoContext";
 import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING } from "@/lib/motion";
+import { sanitizeHtml } from "@/utils/sanitizeHtml";
 import { Skeletonize, skeletonText } from "./ui/skeleton";
 
 const Footer = () => {
@@ -81,7 +82,7 @@ const Footer = () => {
         >
           <span
             dangerouslySetInnerHTML={{
-              __html: customFooterHtml,
+              __html: sanitizeHtml(customFooterHtml),
             }}
           ></span>
           <Text size="2" color="gray">

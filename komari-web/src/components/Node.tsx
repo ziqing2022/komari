@@ -110,18 +110,17 @@ const Node = React.memo(
   return (
     <motion.div
       ref={ref}
-      /*
-        content 层：layout="position" 只补间位置（重排/筛选时邻居顺势补位），
-        不补间尺寸——卡片高度随数据变化时不会把文字拉伸；
-        layoutDependency 锁定在列表顺序上，2 秒数值刷新跳过 DOM 布局测量。
-      */
-      layout="position"
+      layout={layoutDependency && layoutDependency.length <= 60 ? "position" : false}
       layoutDependency={layoutDependency}
-      exit={{
-        opacity: 0,
-        scale: 0.97,
-        transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.in },
-      }}
+      exit={
+        layoutDependency && layoutDependency.length <= 60
+          ? {
+              opacity: 0,
+              scale: 0.97,
+              transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.in },
+            }
+          : undefined
+      }
       transition={{
         // 首次定序（实时状态到达后离线节点移到末尾）瞬时完成，不让卡片横穿网格
         layout: settledLayoutTransition(orderSettled),
@@ -196,16 +195,17 @@ const Node = React.memo(
                   >
                     {sk(formatUptime(liveData.uptime, t), 8)}
                   </Text>
-                  <PriceTags
-                    hidden={isMobile}
-                    price={basic.price}
-                    billing_cycle={basic.billing_cycle}
-                    expired_at={basic.expired_at}
-                    currency={basic.currency}
-                    tags={basic.tags}
-                    ip4={showIpTagsInCard ? basic.ipv4 : undefined}
-                    ip6={showIpTagsInCard ? basic.ipv6 : undefined}
-                  />
+                  {!isMobile && (
+                    <PriceTags
+                      price={basic.price}
+                      billing_cycle={basic.billing_cycle}
+                      expired_at={basic.expired_at}
+                      currency={basic.currency}
+                      tags={basic.tags}
+                      ip4={showIpTagsInCard ? basic.ipv4 : undefined}
+                      ip6={showIpTagsInCard ? basic.ipv6 : undefined}
+                    />
+                  )}
                 </Flex>
               </Link>
             </Flex>
@@ -393,14 +393,15 @@ const Node = React.memo(
               )}
             </Flex>
           </Flex>
-            <PriceTags
-              hidden={!isMobile}
-              price={basic.price}
-              billing_cycle={basic.billing_cycle}
-              expired_at={basic.expired_at}
-              currency={basic.currency}
-              tags={basic.tags || ""}
-            />
+            {isMobile && (
+              <PriceTags
+                price={basic.price}
+                billing_cycle={basic.billing_cycle}
+                expired_at={basic.expired_at}
+                currency={basic.currency}
+                tags={basic.tags || ""}
+              />
+            )}
           </Flex>
       </Card>
       </motion.div>
@@ -498,8 +499,30 @@ export const NodeGrid = ({ nodes, liveData, onlineSet, liveLoading = false }: No
         分组/搜索筛选时：离开的卡片 popLayout 原地淡出，剩下的卡片 layout 补位。
         用 initial 而非 initial={false}：首次渲染与网格/表格切换都要有落位感。
       */}
-      <AnimatePresence initial mode="popLayout">
-        {sortedNodes.map((node, index) => {
+      {sortedNodes.length <= 60 ? (
+        <AnimatePresence initial mode="popLayout">
+          {sortedNodes.map((node, index) => {
+            const isOnline = onlineSet.has(node.uuid);
+            const nodeData = liveData.data[node.uuid];
+
+            return (
+              <Node
+                key={node.uuid}
+                basic={node}
+                live={nodeData}
+                online={isOnline}
+                isMobile={isMobile}
+                showIpTagsInCard={showIpTagsInCard}
+                liveLoading={liveLoading}
+                orderSettled={orderSettled}
+                layoutDependency={sortedNodes}
+                index={index}
+              />
+            );
+          })}
+        </AnimatePresence>
+      ) : (
+        sortedNodes.map((node, index) => {
           const isOnline = onlineSet.has(node.uuid);
           const nodeData = liveData.data[node.uuid];
 
@@ -517,8 +540,8 @@ export const NodeGrid = ({ nodes, liveData, onlineSet, liveLoading = false }: No
               index={index}
             />
           );
-        })}
-      </AnimatePresence>
+        })
+      )}
     </div>
   );
 };

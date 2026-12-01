@@ -2126,7 +2126,7 @@ const FileEditorDialog = ({
                     >
                       <Braces size={36} strokeWidth={1.25} />
                       <span>{t("file_manager.editor.preview_failed", "Unable to preview this file")}</span>
-                      <a href={fileDownloadUrl(uuid, activeDocument.path)} className="text-xs text-[#75beff] hover:underline">
+                      <a href={fileDownloadUrl(uuid, activeDocument.path)} download={activeDocument.name} className="text-xs text-[#75beff] hover:underline">
                         {t("file_manager.download", "Download")}
                       </a>
                     </div>
@@ -2135,6 +2135,8 @@ const FileEditorDialog = ({
                       key={activeDocument.path}
                       title={activeDocument.name}
                       src={officePreviewSrc}
+                      referrerPolicy="no-referrer"
+                      sandbox="allow-scripts allow-popups allow-forms"
                       className="h-full w-full border-0 bg-white"
                     />
                   ) : (
@@ -2152,7 +2154,7 @@ const FileEditorDialog = ({
                     <Braces size={40} strokeWidth={1.25} />
                     <span className="text-sm">{t("file_manager.editor.too_large_preview", "File is too large to preview")}</span>
                     <span className="text-xs text-neutral-400">{formatFileSize(activeDocument.size)}</span>
-                    <a href={fileDownloadUrl(uuid, activeDocument.path)} className="text-xs text-[#75beff] hover:underline">
+                    <a href={fileDownloadUrl(uuid, activeDocument.path)} download={activeDocument.name} className="text-xs text-[#75beff] hover:underline">
                       {t("file_manager.download", "Download")}
                     </a>
                   </div>
@@ -2166,7 +2168,7 @@ const FileEditorDialog = ({
                         {activeDocument.errorMessage}
                       </span>
                     )}
-                    <a href={fileDownloadUrl(uuid, activeDocument.path)} className="text-xs text-[#75beff] hover:underline">
+                    <a href={fileDownloadUrl(uuid, activeDocument.path)} download={activeDocument.name} className="text-xs text-[#75beff] hover:underline">
                       {t("file_manager.download", "Download")}
                     </a>
                   </div>

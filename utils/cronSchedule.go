@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/komari-monitor/komari/database/dbcore"
@@ -94,19 +95,34 @@ func ExecuteCronTask(task *models.CronTask) (string, error) {
 		if err := db.Create(&taskRecord).Error; err != nil {
 			logger.Warnf("cron", "Failed to create task in DB: %v", err)
 		}
-		var taskResults []models.TaskResult
-		for _, client := range taskClients {
+		taskResults := make([]models.TaskResult, 0, len(taskClients))
+		for _, client := range onlineClients {
+			taskResults = append(taskResults, models.TaskResult{
+				TaskId:    taskId,
+				Client:    client,
+				CreatedAt: now,
+			})
+		}
+		for _, client := range queuedClients {
+			taskResults = append(taskResults, models.TaskResult{
+				TaskId:    taskId,
+				Client:    client,
+				CreatedAt: now,
+			})
+		}
+		offlineCode := -1
+		for _, client := range offlineClients {
 			taskResults = append(taskResults, models.TaskResult{
 				TaskId:     taskId,
 				Client:     client,
-				Result:     "",
-				ExitCode:   nil,
-				FinishedAt: nil,
+				Result:     "Client offline!",
+				ExitCode:   &offlineCode,
+				FinishedAt: &now,
 				CreatedAt:  now,
 			})
 		}
 		if len(taskResults) > 0 {
-			_ = db.Create(&taskResults).Error
+			_ = db.CreateInBatches(&taskResults, 200).Error
 		}
 
 		// 异步清理该定时任务超过 2 个批次的历史记录，确保数据库体积绝不无限膨胀
@@ -142,19 +158,7 @@ func ExecuteCronTask(task *models.CronTask) (string, error) {
 		agent_runtime.DispatchV2Event(uuid, v2.MethodAgentExec, v2.ExecParams{TaskID: taskId, Command: task.Command})
 	}
 
-	// 5. 离线节点登记
-	for _, uuid := range offlineClients {
-		exitCode := -1
-		_ = db.Model(&models.TaskResult{}).
-			Where("task_id = ? AND client = ?", taskId, uuid).
-			Updates(map[string]interface{}{
-				"result":      "Client offline!",
-				"exit_code":   exitCode,
-				"finished_at": now,
-			}).Error
-	}
-
-	// 7. 更新 CronTask 记录
+	// 5. 更新 CronTask 运行摘要（定向 Updates 避免全行 Save 覆盖并发编辑）
 	exitCode := 0
 	if len(onlineClients) == 0 && len(queuedClients) == 0 && len(offlineClients) > 0 {
 		exitCode = -1
@@ -170,11 +174,18 @@ func ExecuteCronTask(task *models.CronTask) (string, error) {
 	task.UpdatedAt = now
 
 	// 任务执行后，根据配置的周期或 Cron 表达式自动推算并更新下次调度时间，避免时间倒挂与滞后
+	updateFields := map[string]interface{}{
+		"last_run_at":    &now,
+		"last_exit_code": &exitCode,
+		"last_result":    summary,
+		"updated_at":     now,
+	}
 	if task.Enabled {
 		task.NextRunAt = ComputeNextCronRun(task, now)
+		updateFields["next_run_at"] = task.NextRunAt
 	}
 
-	_ = db.Save(task).Error
+	_ = db.Model(&models.CronTask{}).Where("id = ?", task.Id).Updates(updateFields).Error
 
 	return taskId, nil
 }
@@ -263,8 +274,12 @@ func resolveScheduledFirstRun(task *models.CronTask, now time.Time) (time.Time, 
 	return catchUp, true
 }
 
+var cronReloadMu sync.Mutex
+
 // ReloadCronSchedule 重新加载并注册所有启用的定时任务到系统调度器
 func ReloadCronSchedule() error {
+	cronReloadMu.Lock()
+	defer cronReloadMu.Unlock()
 	scheduler.RemovePrefix("cron:")
 
 	db := dbcore.GetDBInstance()

@@ -21,6 +21,7 @@ import { Skeletonize } from "@/components/ui/skeleton";
 import { useNodeList } from "@/contexts/NodeListContext";
 import { useRPC2Call } from "@/contexts/RPC2Context";
 import type { I18nText } from "@/utils/i18nText";
+import { sanitizeHtml } from "@/utils/sanitizeHtml";
 import { KmTabsList } from "./KmTabsList";
 
 export interface ConfigFormItem {
@@ -371,7 +372,7 @@ const ConfigFormTabs = ({
         <Box
           key={`textbox-${index}`}
           className="km-config-textbox"
-          dangerouslySetInnerHTML={{ __html: title || "" }}
+          dangerouslySetInnerHTML={{ __html: sanitizeHtml(title || "") }}
         />
       );
     }

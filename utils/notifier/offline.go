@@ -17,11 +17,12 @@ import (
 // notificationState 保存单个客户端的通知状态。
 // 通过在结构体中嵌入互斥锁，实现每个客户端细粒度的锁定，比全局锁更高效。
 type notificationState struct {
-	mu                  sync.Mutex // 互斥锁，保护该客户端状态
-	pendingOfflineSince time.Time  // 客户端离线的时间。为零值表示客户端在线或已发送离线通知。
-	isFirstConnection   bool       // 标记是否为首次上线连接。
-	isConnExist         bool       // 标记是否存在连接
-	connectionID        int64      // 连接ID，用于区分不同的连接会话，防止竞态条件
+	mu                  sync.Mutex  // 互斥锁，保护该客户端状态
+	pendingOfflineSince time.Time   // 客户端离线的时间。为零值表示客户端在线或已发送离线通知。
+	pendingTimer        *time.Timer // 宽限期定时器，重连时立即 Stop 避免协程长期悬挂
+	isFirstConnection   bool        // 标记是否为首次上线连接。
+	isConnExist         bool        // 标记是否存在连接
+	connectionID        int64       // 连接ID，用于区分不同的连接会话，防止竞态条件
 }
 
 // clientStates 使用 sync.Map 实现对客户端状态的并发访问。
@@ -116,26 +117,23 @@ func OfflineNotification(clientID string, endedConnectionID int64) {
 	}
 	// 标记该客户端为待离线。
 	state.pendingOfflineSince = now
-	state.mu.Unlock()
-
-	// 新建协程，等待宽限期后判断是否需要发送通知。
-	go func(startTime time.Time, expectedConnectionID int64) {
-		time.Sleep(gracePeriod)
-
+	if state.pendingTimer != nil {
+		state.pendingTimer.Stop()
+	}
+	expectedConnectionID := endedConnectionID
+	state.pendingTimer = time.AfterFunc(gracePeriod, func() {
 		state.mu.Lock()
 		defer state.mu.Unlock()
 
-		// 检查离线状态是否仍为本次协程启动时的状态。
-		// 若为零值，说明客户端已重连。
-		// 当前的 connectionID 是否还是我们触发离线时的那个ID。如果不是，说明客户端重连过，本次离线通知已失效。
+		// 检查离线状态是否仍为本次定时器启动时的状态。
 		if state.pendingOfflineSince.IsZero() || state.connectionID != expectedConnectionID {
 			logger.Infof("notifier", "%s is reconnected new connID: %d, old connID: %d", clientID, state.connectionID, expectedConnectionID)
 			return
 		}
 
 		// 即将发送通知，重置待通知状态。
-		// 需要多一个boolean 是因为pendingOfflineSince在offline睡眠后才修改，可能导致online判断不对
 		state.pendingOfflineSince = time.Time{}
+		state.pendingTimer = nil
 		state.isConnExist = false
 
 		// Send notification
@@ -155,7 +153,8 @@ func OfflineNotification(clientID string, endedConnectionID int64) {
 		if err := db.Model(&models.OfflineNotification{}).Where("client = ?", clientID).Update("last_notified", now.UTC()).Error; err != nil {
 			logger.Errorf("notifier", "Failed to update last_notified for client %s: %v", clientID, err)
 		}
-	}(now, endedConnectionID)
+	})
+	state.mu.Unlock()
 }
 
 // updateOnlineState records a connection before notification configuration is checked.
@@ -177,8 +176,12 @@ func updateOnlineState(clientID string, connectionID int64) bool {
 
 	// 检查客户端是否处于待离线状态。
 	wasPending := !state.pendingOfflineSince.IsZero()
-	// 上线时总是清除待离线状态。
+	// 上线时总是清除待离线状态并停止挂起的定时器。
 	state.pendingOfflineSince = time.Time{}
+	if state.pendingTimer != nil {
+		state.pendingTimer.Stop()
+		state.pendingTimer = nil
+	}
 
 	// 规则2：宽限期内重连，不通知。
 	if wasPending {

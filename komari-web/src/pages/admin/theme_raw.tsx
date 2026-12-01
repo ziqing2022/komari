@@ -54,7 +54,7 @@ const ThemeRaw = () => {
       <iframe
         title="Theme raw content"
         srcDoc={html}
-        sandbox="allow-forms allow-modals allow-popups allow-same-origin allow-scripts"
+        sandbox="allow-forms allow-modals allow-popups allow-scripts"
         className="km-theme-raw-frame h-full min-h-[calc(100vh-96px)] w-full border-0"
       />
     </Box>

@@ -85,16 +85,42 @@ func GetUserBySession(session string) (models.User, error) {
 
 // DeleteSession 删除指定会话
 func DeleteSession(session string) error {
+	sessionUpdateThrottle.Delete(session)
 	db := dbcore.GetDBInstance()
 	return db.Where("session = ?", session).Delete(&models.Session{}).Error
 }
 
 func DeleteAllSessions() error {
+	sessionUpdateThrottle.Range(func(key, _ any) bool {
+		sessionUpdateThrottle.Delete(key)
+		return true
+	})
 	db := dbcore.GetDBInstance()
 	return db.Where("1 = 1").Delete(&models.Session{}).Error
 }
 
-var sessionUpdateThrottle sync.Map // session (string) -> time.Time
+var (
+	sessionUpdateThrottle      sync.Map // session (string) -> time.Time
+	sessionThrottleSweepMu     sync.Mutex
+	sessionThrottleLastSweepAt time.Time
+)
+
+func sweepExpiredSessionThrottle(now time.Time) {
+	sessionThrottleSweepMu.Lock()
+	if now.Sub(sessionThrottleLastSweepAt) < 5*time.Minute {
+		sessionThrottleSweepMu.Unlock()
+		return
+	}
+	sessionThrottleLastSweepAt = now
+	sessionThrottleSweepMu.Unlock()
+
+	sessionUpdateThrottle.Range(func(key, value any) bool {
+		if ts, ok := value.(time.Time); !ok || now.Sub(ts) >= 2*time.Minute {
+			sessionUpdateThrottle.Delete(key)
+		}
+		return true
+	})
+}
 
 func UpdateLatest(session, useragent, ip string) error {
 	if session == "" {
@@ -107,6 +133,7 @@ func UpdateLatest(session, useragent, ip string) error {
 		}
 	}
 	sessionUpdateThrottle.Store(session, now)
+	sweepExpiredSessionThrottle(now)
 
 	db := dbcore.GetDBInstance()
 	return db.Model(&models.Session{}).Where("session = ?", session).Updates(map[string]interface{}{

@@ -202,6 +202,38 @@ func GetAllClientBasicInfo() ([]models.Client, error) {
 	return clients, nil
 }
 
+var allowedClientUpdateFields = map[string]struct{}{
+	"name":               {},
+	"cpu_name":           {},
+	"virtualization":     {},
+	"arch":               {},
+	"cpu_cores":          {},
+	"cpu_physical_cores": {},
+	"os":                 {},
+	"kernel_version":     {},
+	"gpu_name":           {},
+	"ipv4":               {},
+	"ipv6":               {},
+	"region":             {},
+	"remark":             {},
+	"public_remark":      {},
+	"mem_total":          {},
+	"swap_total":         {},
+	"disk_total":         {},
+	"version":            {},
+	"weight":             {},
+	"price":              {},
+	"billing_cycle":      {},
+	"auto_renewal":       {},
+	"currency":           {},
+	"expired_at":         {},
+	"group":              {},
+	"tags":               {},
+	"hidden":             {},
+	"traffic_limit":      {},
+	"traffic_limit_type": {},
+}
+
 func SaveClient(updates map[string]interface{}) error {
 	db := dbcore.GetDBInstance()
 	clientUUID, ok := updates["uuid"].(string)
@@ -209,7 +241,21 @@ func SaveClient(updates map[string]interface{}) error {
 		return fmt.Errorf("invalid client UUID")
 	}
 
-	if v, exists := updates["traffic_limit"]; exists {
+	filtered := make(map[string]interface{}, len(updates))
+	for k, v := range updates {
+		if k == "uuid" || k == "updated_at" {
+			continue
+		}
+		if _, allowed := allowedClientUpdateFields[k]; !allowed {
+			return fmt.Errorf("disallowed update field: %s", k)
+		}
+		filtered[k] = v
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+
+	if v, exists := filtered["traffic_limit"]; exists {
 		if val, ok := v.(float64); ok {
 			if val < 0 || val > math.MaxInt64-1 {
 				return fmt.Errorf("invalid traffic_limit: %v", val)
@@ -217,7 +263,7 @@ func SaveClient(updates map[string]interface{}) error {
 		}
 	}
 
-	if v, exists := updates["billing_cycle"]; exists {
+	if v, exists := filtered["billing_cycle"]; exists {
 		if val, ok := v.(int); ok {
 			if val < 0 || val > math.MaxInt32-1 {
 				return fmt.Errorf("invalid billing_cycle: %v", val)
@@ -225,7 +271,7 @@ func SaveClient(updates map[string]interface{}) error {
 		}
 	}
 
-	if v, exists := updates["group"]; exists {
+	if v, exists := filtered["group"]; exists {
 		if val, ok := v.(string); ok {
 			if len(val) > 255 {
 				return fmt.Errorf("invalid group: %v", val)
@@ -233,7 +279,7 @@ func SaveClient(updates map[string]interface{}) error {
 		}
 	}
 
-	if v, exists := updates["weight"]; exists {
+	if v, exists := filtered["weight"]; exists {
 		if val, ok := v.(int); ok {
 			if val < 0 || val > math.MaxInt32-1 {
 				return fmt.Errorf("invalid weight: %v", val)
@@ -241,7 +287,7 @@ func SaveClient(updates map[string]interface{}) error {
 		}
 	}
 
-	updates["updated_at"] = time.Now().UTC()
+	filtered["updated_at"] = time.Now().UTC()
 
-	return db.Model(&models.Client{}).Where("uuid = ?", clientUUID).Updates(updates).Error
+	return db.Model(&models.Client{}).Where("uuid = ?", clientUUID).Updates(filtered).Error
 }

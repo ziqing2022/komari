@@ -7,10 +7,12 @@ import (
 
 	"github.com/komari-monitor/komari/database/auditlog"
 	"github.com/komari-monitor/komari/database/clients"
+	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
 	"github.com/komari-monitor/komari/database/records"
 	"github.com/komari-monitor/komari/internal/metricstore"
 	"github.com/komari-monitor/komari/pkg/rpc"
+	"github.com/komari-monitor/komari/utils/notifier"
 	agent_runtime "github.com/komari-monitor/komari/web/agent"
 )
 
@@ -201,6 +203,25 @@ func adminRemoveClient(ctx context.Context, req *rpc.JsonRpcRequest) (any, *rpc.
 	existing, existingErr := clients.GetClientByUUID(params.UUID)
 	if err := clients.DeleteClient(params.UUID); err != nil {
 		return nil, rpc.MakeError(rpc.InternalError, "Failed to delete client"+err.Error(), nil)
+	}
+	if existingErr == nil && existing.Token != "" {
+		clients.InvalidateTokenCache(existing.Token)
+	}
+	notifier.InvalidateNotificationConfigCache(params.UUID)
+	db := dbcore.GetDBInstance()
+	var orphanedTunnels []models.TunnelRule
+	if err := db.Where("client_uuid = ?", params.UUID).Find(&orphanedTunnels).Error; err == nil && len(orphanedTunnels) > 0 {
+		_ = db.Where("client_uuid = ?", params.UUID).Delete(&models.TunnelRule{}).Error
+		agent_runtime.InvalidateTunnelRulesCache()
+		syncedBridges := make(map[string]struct{})
+		for _, r := range orphanedTunnels {
+			if r.IsReverse && r.BridgeClientUUID != "" && r.BridgeClientUUID != "custom" {
+				if _, seen := syncedBridges[r.BridgeClientUUID]; !seen {
+					syncedBridges[r.BridgeClientUUID] = struct{}{}
+					_ = agent_runtime.SyncClientTunnels(r.BridgeClientUUID)
+				}
+			}
+		}
 	}
 	metricstore.DeleteEntityAsync(params.UUID)
 	actor, ip := auditActor(ctx)

@@ -76,11 +76,7 @@ func SyncClientTunnels(clientUUID string) error {
 		return err
 	}
 
-	if len(targetRules) == 0 && len(bridgeRules) == 0 {
-		return nil
-	}
-
-	var protoRules []v2.TunnelRule
+	protoRules := make([]v2.TunnelRule, 0, len(targetRules)+len(bridgeRules))
 	for _, r := range targetRules {
 		role := "target"
 		if !r.IsReverse {
@@ -105,6 +101,7 @@ func SyncClientTunnels(clientUUID string) error {
 			PrivateKey:       r.PrivateKey,
 			PublicKey:        r.PublicKey,
 			ShortID:          r.ShortID,
+			Fingerprint:      r.Fingerprint,
 			ObfsPassword:     r.ObfsPassword,
 			ObfsType:         r.ObfsType,
 			IsReverse:        r.IsReverse,
@@ -137,6 +134,7 @@ func SyncClientTunnels(clientUUID string) error {
 			PrivateKey:       r.PrivateKey,
 			PublicKey:        r.PublicKey,
 			ShortID:          r.ShortID,
+			Fingerprint:      r.Fingerprint,
 			ObfsPassword:     r.ObfsPassword,
 			ObfsType:         r.ObfsType,
 			IsReverse:        r.IsReverse,

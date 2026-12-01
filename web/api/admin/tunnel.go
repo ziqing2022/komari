@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/tls"
@@ -16,8 +17,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
+	"github.com/komari-monitor/komari/utils/outbound"
 	agent_runtime "github.com/komari-monitor/komari/web/agent"
 	"github.com/komari-monitor/komari/web/api"
+	"gorm.io/gorm"
 )
 
 type TunnelRuleInput struct {
@@ -265,6 +268,11 @@ func CreateTunnel(c *gin.Context) {
 		UpdatedAt:        time.Now().UTC(),
 	}
 
+	if err := validateTunnelRuleRefsAndPorts(db, "", &rule); err != nil {
+		api.RespondError(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	if err := db.Create(&rule).Error; err != nil {
 		api.RespondError(c, http.StatusInternalServerError, "Failed to create tunnel: "+err.Error())
 		return
@@ -432,6 +440,11 @@ func UpdateTunnel(c *gin.Context) {
 
 	rule.UpdatedAt = time.Now().UTC()
 
+	if err := validateTunnelRuleRefsAndPorts(db, rule.Id, &rule); err != nil {
+		api.RespondError(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	if err := db.Save(&rule).Error; err != nil {
 		api.RespondError(c, http.StatusInternalServerError, "Failed to update tunnel: "+err.Error())
 		return
@@ -527,6 +540,54 @@ type SniProbeInput struct {
 	SNI string `json:"sni"`
 }
 
+// validateTunnelRuleRefsAndPorts verifies referenced client/bridge nodes exist
+// and checks listen/bridge port collisions on the involved nodes.
+func validateTunnelRuleRefsAndPorts(db *gorm.DB, excludeID string, rule *models.TunnelRule) error {
+	var targetCount int64
+	if err := db.Model(&models.Client{}).Where("uuid = ?", rule.ClientUUID).Count(&targetCount).Error; err != nil {
+		return fmt.Errorf("failed to verify target client: %w", err)
+	}
+	if targetCount == 0 {
+		return fmt.Errorf("target client not found: %s", rule.ClientUUID)
+	}
+
+	if err := checkNodePortConflict(db, excludeID, rule.ClientUUID, rule.ListenPort); err != nil {
+		return err
+	}
+
+	if rule.IsReverse && rule.BridgeClientUUID != "" && rule.BridgeClientUUID != "custom" {
+		var bridgeCount int64
+		if err := db.Model(&models.Client{}).Where("uuid = ?", rule.BridgeClientUUID).Count(&bridgeCount).Error; err != nil {
+			return fmt.Errorf("failed to verify bridge client: %w", err)
+		}
+		if bridgeCount == 0 {
+			return fmt.Errorf("bridge client not found: %s", rule.BridgeClientUUID)
+		}
+		if err := checkNodePortConflict(db, excludeID, rule.BridgeClientUUID, rule.BridgePort); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkNodePortConflict(db *gorm.DB, excludeID, nodeUUID string, port int) error {
+	if nodeUUID == "" || port <= 0 {
+		return nil
+	}
+	q := db.Model(&models.TunnelRule{}).Where(
+		"(client_uuid = ? AND listen_port = ?) OR (is_reverse = ? AND bridge_client_uuid = ? AND bridge_port = ?)",
+		nodeUUID, port, true, nodeUUID, port,
+	)
+	if excludeID != "" {
+		q = q.Where("id <> ?", excludeID)
+	}
+	var conflict models.TunnelRule
+	if err := q.First(&conflict).Error; err == nil {
+		return fmt.Errorf("port %d on node %s conflicts with rule %q", port, nodeUUID, conflict.Name)
+	}
+	return nil
+}
+
 // ProbeSNI 一键快速测活 SNI 域名 TLS 1.3 支持与 ALPN
 func ProbeSNI(c *gin.Context) {
 	var input SniProbeInput
@@ -535,12 +596,22 @@ func ProbeSNI(c *gin.Context) {
 		return
 	}
 	sni := strings.TrimSpace(input.SNI)
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	if strings.ContainsAny(sni, ":/\\ \t\r\n") {
+		api.RespondError(c, http.StatusBadRequest, "Invalid SNI domain")
+		return
+	}
+
+	blockPrivate, ssrfErr := ssrfProtectionEnabled()
+	if ssrfErr != nil {
+		api.RespondError(c, http.StatusInternalServerError, "Failed to read SSRF configuration")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+
 	start := time.Now()
-	conn, err := tls.DialWithDialer(dialer, "tcp", sni+":443", &tls.Config{
-		ServerName: sni,
-		NextProtos: []string{"h2", "http/1.1"},
-	})
+	rawConn, err := outbound.DialChecked(ctx, "tcp", net.JoinHostPort(sni, "443"), blockPrivate)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"status": "error",
@@ -549,9 +620,23 @@ func ProbeSNI(c *gin.Context) {
 		})
 		return
 	}
-	defer conn.Close()
+	tlsConn := tls.Client(rawConn, &tls.Config{
+		ServerName: sni,
+		NextProtos: []string{"h2", "http/1.1"},
+	})
+	defer tlsConn.Close()
+
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"status": "error",
+			"error":  err.Error(),
+			"sni":    sni,
+		})
+		return
+	}
+
 	rtt := time.Since(start).Milliseconds()
-	state := conn.ConnectionState()
+	state := tlsConn.ConnectionState()
 	tlsVer := "TLS 1.2"
 	if state.Version == tls.VersionTLS13 {
 		tlsVer = "TLS 1.3"

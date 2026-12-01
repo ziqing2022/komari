@@ -473,6 +473,15 @@ export const useTerminalPage = () => {
     setActiveApi(api);
   }, [activeTabId]);
 
+  const sendCommandToActive = useCallback((cmd: string) => {
+    const targetId = activeTabIdRef.current;
+    const api = targetId ? sessionApisRef.current.get(targetId) ?? null : null;
+    if (!api) return;
+    const normalized = cmd.replace(/\r?\n/g, "\r");
+    api.send(normalized.endsWith("\r") ? normalized : `${normalized}\r`);
+    api.terminal.focus();
+  }, []);
+
   const activeApiRef = useRef<TerminalSessionApi | null>(null);
   activeApiRef.current = activeApi;
   const searchSelectionRef = useRef(false);
@@ -1379,6 +1388,8 @@ export const useTerminalPage = () => {
     resetTerminalSettings,
     containerRef,
     sessionsReady,
+    activeTerminal: activeApi?.terminal ?? null,
+    sendCommand: sendCommandToActive,
     setActiveTabId,
     focusPane,
     activateTabInPane,

@@ -123,6 +123,9 @@ func SetPresence(uuid string, connectionID int64, present bool) {
 	}
 	if cur, ok := presenceOnly[uuid]; ok && cur.id == connectionID {
 		delete(presenceOnly, uuid)
+		if connectedClients[uuid] == nil {
+			delete(v2Clients, uuid)
+		}
 	}
 }
 

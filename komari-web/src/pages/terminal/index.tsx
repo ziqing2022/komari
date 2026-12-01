@@ -5,8 +5,9 @@ import TerminalWorkspace from "./TerminalWorkspace";
 import RecoverableSessionsDialog from "./RecoverableSessionsDialog";
 import TerminalSettingsDialog from "./TerminalSettingsDialog";
 import { useTerminalPage } from "./useTerminalPage";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import TerminalGuide from "@/components/onboarding/TerminalGuide";
+import { TerminalContext } from "@/contexts/TerminalContext";
 
 const FileEditorDialog = lazy(() => import("./FileEditorDialog"));
 
@@ -48,6 +49,8 @@ const TerminalPage = () => {
     resetTerminalSettings,
     containerRef,
     sessionsReady,
+    activeTerminal,
+    sendCommand,
     focusPane,
     activateTabInPane,
     setServerMenuPaneId,
@@ -92,6 +95,11 @@ const TerminalPage = () => {
     ? clients.find((item) => item.uuid === editorUuid)
     : undefined;
 
+  const terminalContextValue = useMemo(
+    () => ({ terminal: activeTerminal, sendCommand }),
+    [activeTerminal, sendCommand],
+  );
+
   return (
       <Theme
         appearance="dark"
@@ -102,6 +110,7 @@ const TerminalPage = () => {
           onDismissHttpsCallout={() => setHttpsCalloutOpen(false)}
         />
 
+        <TerminalContext.Provider value={terminalContextValue}>
         <div
           className="km-terminal-shell flex h-screen w-screen min-w-0 flex-col bg-[#1e1e1e] text-[#cccccc]"
           style={appearance}
@@ -182,6 +191,7 @@ const TerminalPage = () => {
             onOpenSettings={() => setSettingsOpen(true)}
           />
         </div>
+        </TerminalContext.Provider>
 
         <TerminalSettingsDialog
           open={settingsOpen}

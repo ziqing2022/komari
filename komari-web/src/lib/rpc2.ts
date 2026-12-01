@@ -560,13 +560,17 @@ export class RPC2Client {
     this.setConnectionState(RPC2ConnectionState.RECONNECTING);
     this.eventListeners.onReconnecting?.(this.reconnectAttempts);
 
+    const baseDelay = Math.max(500, this.options.reconnectInterval || 3000);
+    const expDelay = Math.min(baseDelay * Math.pow(2, Math.min(this.reconnectAttempts - 1, 4)), 30000);
+    const jitter = Math.floor(Math.random() * Math.min(1000, expDelay * 0.2));
+
     this.reconnectTimeout = setTimeout(() => {
       this.reconnectTimeout = undefined;
       if (this.manualDisconnect) return;
       this.connect().catch(() => {
         // Failed handshakes are scheduled by connect() when no close event is emitted.
       });
-    }, this.options.reconnectInterval);
+    }, expDelay + jitter);
   }
 }
 

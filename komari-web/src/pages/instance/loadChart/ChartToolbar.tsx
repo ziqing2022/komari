@@ -5,6 +5,7 @@ import { Activity, RotateCcw, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Tips from "@/components/ui/tips";
 import { useAccount } from "@/contexts/AccountContext";
+import { sanitizeHtml } from "@/utils/sanitizeHtml";
 import { AGGREGATIONS } from "./constants";
 import MetricSelect from "./MetricSelect";
 import type { Aggregation, MetricCatalogItem } from "./types";
@@ -52,7 +53,7 @@ const ChartToolbar = ({
                 <span
                   className="block max-w-72"
                   dangerouslySetInnerHTML={{
-                    __html: t("chart.samplingAlgorithmTips"),
+                    __html: sanitizeHtml(t("chart.samplingAlgorithmTips")),
                   }}
                 />
               </Tips>
@@ -72,7 +73,7 @@ const ChartToolbar = ({
             <Switch checked={ewmaEnabled} onCheckedChange={onEwmaChange} />
             <span>EWMA</span>
             <Tips mode="popup" side="top">
-              <span dangerouslySetInnerHTML={{ __html: t("chart.cutPeak_tips") }} />
+              <span dangerouslySetInnerHTML={{ __html: sanitizeHtml(t("chart.cutPeak_tips")) }} />
             </Tips>
           </label>
         </div>

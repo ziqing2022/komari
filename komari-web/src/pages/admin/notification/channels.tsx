@@ -95,20 +95,28 @@ const NotificationSettings = () => {
       setValues({});
       return;
     }
+    let cancelled = false;
     setConfigLoading(true);
     call<{ id: string }, ChannelConfigurationResponse>(
       "admin:getNotificationChannelConfiguration",
       { id: currentChannel },
     )
       .then((result) => {
+        if (cancelled) return;
         setConfiguration(result?.configuration);
         setValues(result?.data || {});
       })
       .catch(() => {
+        if (cancelled) return;
         setConfiguration(undefined);
         setValues({});
       })
-      .finally(() => setConfigLoading(false));
+      .finally(() => {
+        if (!cancelled) setConfigLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [call, currentChannel]);
 
   const channelOptions = useMemo(() => {

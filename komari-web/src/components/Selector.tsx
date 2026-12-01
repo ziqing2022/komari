@@ -81,19 +81,23 @@ function SelectorInner<T>(props: SelectorProps<T>) {
     return arr;
   }, [items, sortItems, filterItem, search, getLabel, loading]);
 
-  const allIds = processed.map(getId);
+  const valueSet = React.useMemo(() => new Set(value), [value]);
+  const itemIdSet = React.useMemo(() => new Set(items.map(getId)), [items, getId]);
+  const allIds = React.useMemo(() => processed.map(getId), [processed, getId]);
+  const allIdSet = React.useMemo(() => new Set(allIds), [allIds]);
 
   // 半选逻辑
   const allChecked =
-    allIds.length > 0 && allIds.every((id) => value.includes(id));
+    allIds.length > 0 && allIds.every((id) => valueSet.has(id));
   const isIndeterminate =
-    value.length > 0 && value.some((id) => allIds.includes(id)) && !allChecked;
+    value.length > 0 && allIds.some((id) => valueSet.has(id)) && !allChecked;
   const checkAllState = allChecked ? true : isIndeterminate ? "indeterminate" : false;
 
   // 孤立（value 中但 items 不再存在）；加载中 items 是占位行，不算孤立
-  const orphanIds = loading
-    ? []
-    : value.filter((id) => !items.some((it) => getId(it) === id));
+  const orphanIds = React.useMemo(
+    () => (loading ? [] : value.filter((id) => !itemIdSet.has(id))),
+    [loading, value, itemIdSet],
+  );
 
   const resolvedSearchPlaceholder =
     searchPlaceholder ?? t("common.search");
@@ -103,13 +107,13 @@ function SelectorInner<T>(props: SelectorProps<T>) {
     if (checked) {
       onChange(Array.from(new Set([...value, ...allIds])));
     } else {
-      onChange(value.filter((id) => !allIds.includes(id)));
+      onChange(value.filter((id) => !allIdSet.has(id)));
     }
   };
 
   const handleCheck = (id: string, checked: boolean) => {
     if (checked) {
-      onChange(Array.from(new Set([...value, id])));
+      onChange(valueSet.has(id) ? value : [...value, id]);
     } else {
       onChange(value.filter((v) => v !== id));
     }
@@ -146,18 +150,19 @@ function SelectorInner<T>(props: SelectorProps<T>) {
         <TableBody>
           {processed.map((it) => {
             const id = getId(it);
+            const checked = valueSet.has(id);
             return (
               <TableRow
                 className="km-node-selector-item"
                 key={id}
                 onClick={() => {
-                  handleCheck(id, !value.includes(id));
+                  handleCheck(id, !checked);
                 }}
               >
-                <TableCell>
+                <TableCell onClick={(e) => e.stopPropagation()}>
                   <Checkbox
-                    checked={value.includes(id)}
-                    onCheckedChange={(checked) => handleCheck(id, !!checked)}
+                    checked={checked}
+                    onCheckedChange={(next) => handleCheck(id, !!next)}
                     aria-label={`${t("common.select")} ${id}`}
                   />
                 </TableCell>
@@ -165,24 +170,27 @@ function SelectorInner<T>(props: SelectorProps<T>) {
               </TableRow>
             );
           })}
-          {orphanIds.map((id) => (
-            <TableRow
-              className="km-node-selector-item"
-              key={id}
-              onClick={() => {
-                handleCheck(id, !value.includes(id));
-              }}
-            >
-              <TableCell>
-                <Checkbox
-                  checked={value.includes(id)}
-                  onCheckedChange={(checked) => handleCheck(id, !!checked)}
-                  aria-label={`${t("common.select")} ${id}`}
-                />
-              </TableCell>
-              <TableCell>{id}</TableCell>
-            </TableRow>
-          ))}
+          {orphanIds.map((id) => {
+            const checked = valueSet.has(id);
+            return (
+              <TableRow
+                className="km-node-selector-item"
+                key={id}
+                onClick={() => {
+                  handleCheck(id, !checked);
+                }}
+              >
+                <TableCell onClick={(e) => e.stopPropagation()}>
+                  <Checkbox
+                    checked={checked}
+                    onCheckedChange={(next) => handleCheck(id, !!next)}
+                    aria-label={`${t("common.select")} ${id}`}
+                  />
+                </TableCell>
+                <TableCell>{id}</TableCell>
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
     </div>

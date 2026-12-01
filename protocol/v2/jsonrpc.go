@@ -52,6 +52,7 @@ type TunnelRule struct {
 	PrivateKey   string `json:"private_key,omitempty"`
 	PublicKey    string `json:"public_key,omitempty"`
 	ShortID      string `json:"short_id,omitempty"`
+	Fingerprint  string `json:"fingerprint,omitempty"`
 	ObfsPassword string `json:"obfs_password,omitempty"`
 	ObfsType     string `json:"obfs_type,omitempty"`
 	Ports        string `json:"ports,omitempty"`

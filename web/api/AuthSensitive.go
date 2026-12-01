@@ -42,13 +42,19 @@ func VerifySensitive2FACore(userUUID, code string, isAPIKey bool) error {
 	if code == "" {
 		return err2FARequired()
 	}
+	rateKey := "user:" + userUUID
+	if wait, ok := TwoFAAttemptLimiter.Allow(rateKey); !ok {
+		return err2FARateLimited(wait)
+	}
 	valid, err := accounts.Verify2Fa(userUUID, code)
 	if err != nil {
 		return err
 	}
 	if !valid {
+		TwoFAAttemptLimiter.RecordFailure(rateKey)
 		return err2FAInvalid()
 	}
+	TwoFAAttemptLimiter.Reset(rateKey)
 	return nil
 }
 
@@ -80,10 +86,18 @@ func get2FACode(c *gin.Context) string {
 	if c.Request.Body == nil || c.Request.Method == http.MethodGet {
 		return ""
 	}
-	bodyBytes, err := io.ReadAll(c.Request.Body)
+	const max2FABodyInspectBytes = 1 << 20
+	origBody := c.Request.Body
+	bodyBytes, err := io.ReadAll(io.LimitReader(origBody, max2FABodyInspectBytes+1))
 	if err != nil {
+		c.Request.Body = io.NopCloser(io.MultiReader(bytes.NewReader(bodyBytes), origBody))
 		return ""
 	}
+	if len(bodyBytes) > max2FABodyInspectBytes {
+		c.Request.Body = io.NopCloser(io.MultiReader(bytes.NewReader(bodyBytes), origBody))
+		return ""
+	}
+	_ = origBody.Close()
 	c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 	if len(bodyBytes) == 0 {
 		return ""
@@ -106,6 +120,11 @@ func err2FARequired() error {
 
 func err2FAInvalid() error {
 	return &sensitive2FAError{"Invalid 2FA code"}
+}
+
+func err2FARateLimited(wait interface{ Seconds() float64 }) error {
+	_ = wait
+	return &sensitive2FAError{"Too many failed 2FA attempts, please try again later"}
 }
 
 type sensitive2FAError struct {

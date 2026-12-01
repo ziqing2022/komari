@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/komari-monitor/komari/database/models"
+	"github.com/komari-monitor/komari/utils/safezip"
 )
 
 // InstallZip validates a plugin ZIP and extracts it into DataDir/<short>.
@@ -97,58 +98,20 @@ func InstallZip(zipPath string) (models.Plugin, error) {
 	return info, nil
 }
 
+func pluginZipLimits() safezip.Limits {
+	return safezip.Limits{
+		MaxFiles:     maxPluginArchiveFiles,
+		MaxFileSize:  maxPluginFileSize,
+		MaxTotalSize: maxPluginExtractedSize,
+	}
+}
+
 func validatePluginArchive(files []*zip.File) error {
-	if len(files) > maxPluginArchiveFiles {
-		return fmt.Errorf("plugin archive has more than %d files", maxPluginArchiveFiles)
-	}
-	var total uint64
-	for _, file := range files {
-		if file.FileInfo().IsDir() {
-			continue
-		}
-		if file.UncompressedSize64 > maxPluginFileSize {
-			return fmt.Errorf("plugin file %s exceeds the %d byte limit", file.Name, maxPluginFileSize)
-		}
-		total += file.UncompressedSize64
-		if total > maxPluginExtractedSize {
-			return fmt.Errorf("plugin archive exceeds the %d byte extraction limit", maxPluginExtractedSize)
-		}
-	}
-	return nil
+	return safezip.Validate(files, pluginZipLimits())
 }
 
 func extractPluginArchive(files []*zip.File, dir string) error {
-	for _, f := range files {
-		path := filepath.Join(dir, f.Name)
-		if !withinDir(path, dir) {
-			return fmt.Errorf("plugin archive contains an invalid path %q", f.Name)
-		}
-		if f.FileInfo().IsDir() {
-			if err := os.MkdirAll(path, 0755); err != nil {
-				return fmt.Errorf("failed to create directory: %v", err)
-			}
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-			return fmt.Errorf("failed to create directory: %v", err)
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return fmt.Errorf("failed to open archive file: %v", err)
-		}
-		outFile, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
-		if err != nil {
-			_ = rc.Close()
-			return fmt.Errorf("failed to create file: %v", err)
-		}
-		_, copyErr := io.Copy(outFile, rc)
-		_ = outFile.Close()
-		_ = rc.Close()
-		if copyErr != nil {
-			return fmt.Errorf("failed to extract file: %v", copyErr)
-		}
-	}
-	return nil
+	return safezip.Extract(files, dir, pluginZipLimits())
 }
 
 // withinDir reports whether path stays inside dir after cleaning.

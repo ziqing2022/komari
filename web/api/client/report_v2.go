@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	logger "github.com/komari-monitor/komari/utils/log"
 	"io"
 	"net"
@@ -25,17 +26,37 @@ import (
 	"github.com/komari-monitor/komari/web/filemanager"
 )
 
+const (
+	maxAgentRPCWireBytes    int64 = 8 << 20
+	maxAgentRPCDecodedBytes int64 = 16 << 20
+)
+
 func readMaybeCompressedBody(r *http.Request) ([]byte, error) {
 	defer r.Body.Close()
+	wireReader := io.LimitReader(r.Body, maxAgentRPCWireBytes+1)
 	if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
-		zr, err := gzip.NewReader(r.Body)
+		zr, err := gzip.NewReader(wireReader)
 		if err != nil {
 			return nil, err
 		}
 		defer zr.Close()
-		return io.ReadAll(zr)
+		data, err := io.ReadAll(io.LimitReader(zr, maxAgentRPCDecodedBytes+1))
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(data)) > maxAgentRPCDecodedBytes {
+			return nil, fmt.Errorf("compressed RPC body exceeds %d byte limit", maxAgentRPCDecodedBytes)
+		}
+		return data, nil
 	}
-	return io.ReadAll(r.Body)
+	data, err := io.ReadAll(wireReader)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxAgentRPCWireBytes {
+		return nil, fmt.Errorf("RPC body exceeds %d byte limit", maxAgentRPCWireBytes)
+	}
+	return data, nil
 }
 
 type inboundV2Request struct {
@@ -80,9 +101,8 @@ func handleV2RPC(uuid string, req inboundV2Request, allowWait, markPresence bool
 		if err := ingestBasicInfo(uuid, params.Info, ""); err != nil {
 			return v2.Error(req.ID, -32000, "failed to save basic info", err.Error())
 		}
-		// 客户端上报基础信息时，主动触发隧道规则与最新容灾地址池同步
+		// 客户端上报基础信息时同步最新容灾地址池（隧道规则仅在建连与管理端变更时推送，避免周期强杀重起）
 		go func() {
-			_ = agent_runtime.SyncClientTunnels(uuid)
 			agent_runtime.SyncClientEndpoints(uuid)
 		}()
 		return v2.Success(req.ID, gin.H{"status": "success"})

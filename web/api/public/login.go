@@ -51,9 +51,21 @@ func Login(c *gin.Context) {
 		return
 	}
 
+	ipKey := ""
+	if clientIP := strings.TrimSpace(c.ClientIP()); clientIP != "" {
+		ipKey = "ip:" + clientIP
+	}
+	userKey := "user:" + strings.ToLower(strings.TrimSpace(data.Username))
+	if wait, ok := api.LoginAttemptLimiter.Allow(ipKey, userKey); !ok {
+		c.Header("Retry-After", fmt.Sprintf("%d", int(wait.Seconds())+1))
+		api.RespondError(c, http.StatusTooManyRequests, "Too many failed login attempts, please try again later")
+		return
+	}
+
 	ua := auditlog.Truncate(strings.TrimSpace(c.Request.UserAgent()), 160)
 	uuid, success := accounts.CheckPassword(data.Username, data.Password)
 	if !success {
+		api.LoginAttemptLimiter.RecordFailure(ipKey, userKey)
 		msg := fmt.Sprintf("Login failed (password): username=%s, reason=invalid credentials", data.Username)
 		if ua != "" {
 			msg += ", ua=" + ua
@@ -72,6 +84,7 @@ func Login(c *gin.Context) {
 			return
 		}
 		if ok, err := accounts.Verify2Fa(uuid, data.TwoFa); err != nil || !ok {
+			api.LoginAttemptLimiter.RecordFailure(ipKey, userKey)
 			msg := fmt.Sprintf("Login failed (password): user=%s, reason=invalid 2FA code", userLabel)
 			if ua != "" {
 				msg += ", ua=" + ua
@@ -81,6 +94,7 @@ func Login(c *gin.Context) {
 			return
 		}
 	}
+	api.LoginAttemptLimiter.Reset(ipKey, userKey)
 	// Create session
 	session, err := accounts.CreateSession(uuid, sessionCookieMaxAge, c.Request.UserAgent(), c.ClientIP(), "password")
 	if err != nil {

@@ -351,8 +351,25 @@ const NodeTable: React.FC<NodeTableProps> = ({ nodes, liveData, onlineSet, liveL
             首次渲染的行由外层视图负责入场（initial={false}）；之后筛选/新节点出现的行淡入，
             被筛掉的行先淡出，其余行再用 layout="position" 补位。
           */}
-          <AnimatePresence initial={false}>
-            {sortedNodes.map((node) => (
+          {sortedNodes.length <= 60 ? (
+            <AnimatePresence initial={false}>
+              {sortedNodes.map((node) => (
+                <NodeTableRow
+                  key={node.uuid}
+                  node={node}
+                  live={liveData.data[node.uuid]}
+                  isOnline={onlineSet.has(node.uuid)}
+                  isExpanded={expandedRows.has(node.uuid)}
+                  liveLoading={liveLoading}
+                  orderSettled={orderSettled}
+                  layoutDependency={sortedNodes}
+                  onToggleExpand={toggleRowExpansion}
+                  onNavigateInstance={handleNavigateInstance}
+                />
+              ))}
+            </AnimatePresence>
+          ) : (
+            sortedNodes.map((node) => (
               <NodeTableRow
                 key={node.uuid}
                 node={node}
@@ -365,8 +382,8 @@ const NodeTable: React.FC<NodeTableProps> = ({ nodes, liveData, onlineSet, liveL
                 onToggleExpand={toggleRowExpansion}
                 onNavigateInstance={handleNavigateInstance}
               />
-            ))}
-          </AnimatePresence>
+            ))
+          )}
         </TableBody>
       </Table>
     </div>
@@ -421,11 +438,15 @@ const NodeTableRow = React.memo(({
       */}
       <motion.tr
         data-slot="table-row"
-        layout="position"
+        layout={layoutDependency && layoutDependency.length <= 60 ? "position" : false}
         layoutDependency={layoutDependency}
-        initial={{ opacity: 0 }}
+        initial={layoutDependency && layoutDependency.length > 60 ? false : { opacity: 0 }}
         animate={{ opacity: 1 }}
-        exit={{ opacity: 0, transition: MOTION_TRANSITION.fadeOut }}
+        exit={
+          layoutDependency && layoutDependency.length <= 60
+            ? { opacity: 0, transition: MOTION_TRANSITION.fadeOut }
+            : undefined
+        }
         transition={{
           layout: settledLayoutTransition(orderSettled),
           opacity: MOTION_TRANSITION.fadeIn,

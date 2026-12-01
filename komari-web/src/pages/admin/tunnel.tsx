@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { secureRandomString, secureRandomUUID } from "@/utils/random";
 import {
   Button,
   Card,
@@ -82,8 +83,7 @@ export interface TunnelRule {
   updated_at: string;
 }
 
-const LOCAL_STORAGE_KEY = "komari_tunnel_rules";
-const LOCAL_STORAGE_INIT_KEY = "komari_tunnel_initialized";
+const LEGACY_TUNNEL_STORAGE_KEYS = ["komari_tunnel_rules", "komari_tunnel_initialized"];
 
 function formatUriHost(host: string): string {
   const trimmed = host.trim();
@@ -445,6 +445,31 @@ const TunnelContent = () => {
   const [delete2FaCode, setDelete2FaCode] = useState("");
   const [deleting, setDeleting] = useState(false);
 
+  // Toggle Dialog states
+  const [toggleDialogOpen, setToggleDialogOpen] = useState(false);
+  const [ruleToToggle, setRuleToToggle] = useState<TunnelRule | null>(null);
+  const [toggle2FaCode, setToggle2FaCode] = useState("");
+  const [toggling, setToggling] = useState(false);
+
+  const generateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const generateSeqRef = useRef(0);
+
+  useEffect(() => {
+    for (const k of LEGACY_TUNNEL_STORAGE_KEYS) {
+      try {
+        localStorage.removeItem(k);
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return () => {
+      if (generateTimerRef.current) {
+        clearTimeout(generateTimerRef.current);
+      }
+      generateSeqRef.current += 1;
+    };
+  }, []);
+
   // Fetch 2FA status
   useEffect(() => {
     fetch("/api/me")
@@ -458,61 +483,29 @@ const TunnelContent = () => {
       });
   }, []);
 
-  // Fetch Tunnels
+  // Fetch Tunnels without storing secrets in localStorage
   const loadTunnels = async () => {
     setLoading(true);
-    let apiErrorMsg = "";
     try {
       const res = await fetch("/api/admin/tunnel");
-      if (res.ok) {
-        const json = await res.json();
-        let loadedRules: TunnelRule[] | null = null;
-        if (Array.isArray(json?.rules)) {
-          loadedRules = json.rules;
-        } else if (Array.isArray(json?.data)) {
-          loadedRules = json.data;
-        }
-
-        if (loadedRules !== null) {
-          setTunnels(loadedRules);
-          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(loadedRules));
-          localStorage.setItem(LOCAL_STORAGE_INIT_KEY, "true");
-          return;
-        }
-      } else {
-        apiErrorMsg = `HTTP ${res.status}`;
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
       }
+      const json = await res.json();
+      let loadedRules: TunnelRule[] | null = null;
+      if (Array.isArray(json?.rules)) {
+        loadedRules = json.rules;
+      } else if (Array.isArray(json?.data)) {
+        loadedRules = json.data;
+      }
+      setTunnels(loadedRules ?? []);
     } catch (e: any) {
-      apiErrorMsg = e?.message || "network error";
-      console.warn("Failed to load tunnels from API, falling back to local storage", e);
+      console.warn("Failed to load tunnels from API", e);
+      toast.error(t("tunnel.loadFailed", `加载隧道规则失败（${e?.message || "network error"}）`));
+      setTunnels([]);
     } finally {
       setLoading(false);
     }
-
-    if (apiErrorMsg) {
-      toast.error(t("tunnel.loadFailed", `加载隧道规则失败（${apiErrorMsg}），显示本地缓存`));
-    }
-
-    // Fallback: Read from localStorage
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
-      const isInitialized = localStorage.getItem(LOCAL_STORAGE_INIT_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          setTunnels(parsed);
-          return;
-        }
-      }
-      if (isInitialized === "true") {
-        setTunnels([]);
-        return;
-      }
-    } catch (e) {
-      console.warn("Error reading tunnels from localStorage", e);
-    }
-
-    setTunnels([]);
   };
 
   useEffect(() => {
@@ -534,11 +527,14 @@ const TunnelContent = () => {
 
   // One-click key / credentials generator
   const handleGenerateCredentials = async (silent = false) => {
+    const seq = ++generateSeqRef.current;
     setGeneratingKeys(true);
     try {
       const res = await fetch("/api/admin/tunnel/generate_keys");
+      if (generateSeqRef.current !== seq) return;
       if (res.ok) {
         const json = await res.json();
+        if (generateSeqRef.current !== seq) return;
         const data = json?.data || {};
         if (data.uuid) setFormUUID(data.uuid);
         if (data.private_key) setFormPrivateKey(data.private_key);
@@ -555,24 +551,20 @@ const TunnelContent = () => {
     } catch (e) {
       console.warn("Failed to fetch keys from backend, generating locally", e);
     } finally {
-      setGeneratingKeys(false);
+      if (generateSeqRef.current === seq) {
+        setGeneratingKeys(false);
+      }
     }
 
-    // Client-side fallback generator
+    if (generateSeqRef.current !== seq) return;
+    // Client-side CSPRNG fallback generator
     const genHex = (bytes: number) => {
       const arr = new Uint8Array(bytes);
       crypto.getRandomValues(arr);
       return Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("");
     };
-    const genUUID = () => {
-      return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-        const r = (Math.random() * 16) | 0;
-        const v = c === "x" ? r : (r & 0x3) | 0x8;
-        return v.toString(16);
-      });
-    };
 
-    setFormUUID(genUUID());
+    setFormUUID(secureRandomUUID());
     setFormShortID(genHex(4));
     setFormPassword(genRandomBase64(16));
     if (!formSNI) setFormSNI("gateway.icloud.com");
@@ -621,6 +613,11 @@ const TunnelContent = () => {
 
   // Open Create Dialog
   const handleOpenCreate = (defaultType: RuleType = "forward") => {
+    if (generateTimerRef.current) {
+      clearTimeout(generateTimerRef.current);
+      generateTimerRef.current = null;
+    }
+    generateSeqRef.current += 1;
     setEditingRule(null);
     const defaultClient = nodeDetail && nodeDetail.length > 0 ? nodeDetail[0].uuid : "";
     setFormClientUUID(selectedServerFilter !== "all" ? selectedServerFilter : defaultClient);
@@ -657,9 +654,12 @@ const TunnelContent = () => {
 
     setForm2FaCode("");
 
-    // Auto-generate keys for vless / tuic silently
+    // Auto-generate keys for vless / tuic / ss / socks5 silently
     if (defaultType === "vless" || defaultType === "tuic" || defaultType === "shadowsocks" || defaultType === "socks5") {
-      setTimeout(() => handleGenerateCredentials(true), 100);
+      generateTimerRef.current = setTimeout(() => {
+        generateTimerRef.current = null;
+        void handleGenerateCredentials(true);
+      }, 100);
     }
 
     setEditDialogOpen(true);
@@ -667,6 +667,11 @@ const TunnelContent = () => {
 
   // Open Edit Dialog
   const handleOpenEdit = (rule: TunnelRule) => {
+    if (generateTimerRef.current) {
+      clearTimeout(generateTimerRef.current);
+      generateTimerRef.current = null;
+    }
+    generateSeqRef.current += 1;
     setEditingRule(rule);
     setFormClientUUID(rule.client_uuid);
     setFormName(rule.name);
@@ -840,14 +845,11 @@ const TunnelContent = () => {
         updated_at: new Date().toISOString(),
       };
 
-      setTunnels((prev) => {
-        const nextRules = editingRule
+      setTunnels((prev) =>
+        editingRule
           ? prev.map((r) => (r.id === editingRule.id ? { ...r, ...savedRule } : r))
-          : [savedRule, ...prev];
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(nextRules));
-        localStorage.setItem(LOCAL_STORAGE_INIT_KEY, "true");
-        return nextRules;
-      });
+          : [savedRule, ...prev]
+      );
 
       setEditDialogOpen(false);
       setForm2FaCode("");
@@ -862,34 +864,65 @@ const TunnelContent = () => {
   };
 
   // Toggle Rule Status
-  const handleToggleStatus = async (rule: TunnelRule) => {
+  const performToggleStatus = async (rule: TunnelRule, clean2FaCode = "") => {
     const nextStatus = !rule.enabled;
     const targetId = rule.id;
+    setToggling(true);
 
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (clean2FaCode) {
+        headers["X-2FA-Code"] = clean2FaCode;
+      }
       const res = await fetch(`/api/admin/tunnel/${encodeURIComponent(targetId)}/toggle`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: nextStatus }),
+        headers,
+        body: JSON.stringify({
+          enabled: nextStatus,
+          ...(clean2FaCode ? { "2fa_code": clean2FaCode } : {}),
+        }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.message || "更新状态失败");
+        throw new Error(err.message || (res.status === 401 ? "2FA 验证码错误" : "更新状态失败"));
       }
 
-      setTunnels((prev) => {
-        const updated = prev.map((r) =>
+      setTunnels((prev) =>
+        prev.map((r) =>
           r.id === targetId ? { ...r, enabled: nextStatus, updated_at: new Date().toISOString() } : r
-        );
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
-        return updated;
-      });
+        )
+      );
+      setToggleDialogOpen(false);
+      setToggle2FaCode("");
+      setRuleToToggle(null);
       toast.success(t("tunnel.statusUpdated", "隧道状态已更新"));
       loadTunnels();
     } catch (e: any) {
       console.warn("API toggle error:", e);
       toast.error(e.message || "更新状态失败");
+    } finally {
+      setToggling(false);
     }
+  };
+
+  const handleToggleStatus = (rule: TunnelRule) => {
+    if (twoFaEnabled) {
+      setRuleToToggle(rule);
+      setToggle2FaCode("");
+      setToggleDialogOpen(true);
+      return;
+    }
+    void performToggleStatus(rule);
+  };
+
+  const handleConfirmToggle = () => {
+    if (!ruleToToggle) return;
+    const clean2FaCode = toggle2FaCode.replace(/[\s-]/g, "").trim();
+    if (twoFaEnabled && !clean2FaCode) {
+      toast.error(t("account.otp_empty_error", "请输入动态口令"));
+      return;
+    }
+    void performToggleStatus(ruleToToggle, clean2FaCode);
   };
 
   // Delete Rule
@@ -927,11 +960,7 @@ const TunnelContent = () => {
         throw new Error(errData.message || (res.status === 401 ? "2FA 验证码错误" : "删除失败"));
       }
 
-      setTunnels((prev) => {
-        const filtered = prev.filter((r) => r.id !== targetId);
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(filtered));
-        return filtered;
-      });
+      setTunnels((prev) => prev.filter((r) => r.id !== targetId));
 
       setDeleteDialogOpen(false);
       setDelete2FaCode("");
@@ -2119,8 +2148,7 @@ const TunnelContent = () => {
                       variant="ghost"
                       type="button"
                       onClick={() => {
-                        const rand = Math.random().toString(36).substring(2, 12);
-                        setFormObfsPassword(rand);
+                        setFormObfsPassword(secureRandomString(12));
                       }}
                     >
                       <Sparkles className="w-3.5 h-3.5 mr-1" />
@@ -2358,6 +2386,55 @@ const TunnelContent = () => {
             <Button color="red" onClick={handleConfirmDelete} disabled={deleting}>
               {deleting && <RefreshCw className="w-4 h-4 mr-1 animate-spin" />}
               {t("tunnel.confirmDelete", "确定删除")}
+            </Button>
+          </Flex>
+        </Dialog.Content>
+      </Dialog.Root>
+
+      {/* Toggle 2FA Dialog */}
+      <Dialog.Root open={toggleDialogOpen} onOpenChange={setToggleDialogOpen}>
+        <Dialog.Content
+          style={{
+            maxWidth: "min(420px, calc(100vw - 20px))",
+            width: "calc(100vw - 20px)",
+            margin: "0 auto",
+          }}
+          className="p-4 sm:p-6"
+        >
+          <Dialog.Title>
+            {ruleToToggle?.enabled ? t("tunnel.pauseRule", "暂停规则") : t("tunnel.enableRule", "启用规则")}
+          </Dialog.Title>
+          <Dialog.Description size="2" color="gray" className="mb-4">
+            {t("tunnel.toggle2FaDesc", "切换隧道规则状态需要验证 2FA 动态验证码")}
+          </Dialog.Description>
+          {ruleToToggle && (
+            <Card className="p-3 mb-4 bg-gray-50 dark:bg-gray-800/50">
+              <Text size="2" weight="bold" className="block">
+                {ruleToToggle.name}
+              </Text>
+              <Text size="1" color="gray" className="block font-mono mt-1">
+                :{ruleToToggle.listen_port}
+              </Text>
+            </Card>
+          )}
+          <div className="mb-4">
+            <Text as="label" size="2" weight="bold" color="amber" className="block mb-1">
+              {t("tunnel.twoFaPrompt", "2FA 动态验证码")} *
+            </Text>
+            <TextField.Root
+              placeholder={t("tunnel.twoFaPlaceholder", "请输入 6 位动态验证码")}
+              value={toggle2FaCode}
+              maxLength={6}
+              onChange={(e) => setToggle2FaCode(e.target.value)}
+            />
+          </div>
+          <Flex gap="3" justify="end">
+            <Button variant="soft" color="gray" onClick={() => setToggleDialogOpen(false)} disabled={toggling}>
+              {t("common.cancel", "取消")}
+            </Button>
+            <Button onClick={handleConfirmToggle} disabled={toggling}>
+              {toggling && <RefreshCw className="w-4 h-4 mr-1 animate-spin" />}
+              {t("common.confirm", "确认")}
             </Button>
           </Flex>
         </Dialog.Content>

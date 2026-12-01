@@ -549,7 +549,13 @@ func downloadFile(c *gin.Context, clientUUID, path string, options downloadRespo
 	if c.Query("inline") == "1" || strings.EqualFold(c.Query("inline"), "true") {
 		disposition = "inline"
 	}
-	contentType := mime.TypeByExtension(strings.ToLower(filepath.Ext(actualName)))
+	extLower := strings.ToLower(filepath.Ext(actualName))
+	switch extLower {
+	case ".html", ".htm", ".xhtml", ".shtml", ".svg", ".svgz", ".xml", ".js", ".mjs":
+		// 禁止在同源浏览器上下文中内联渲染可执行脚本的文档类型
+		disposition = "attachment"
+	}
+	contentType := mime.TypeByExtension(extLower)
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
@@ -560,6 +566,10 @@ func downloadFile(c *gin.Context, clientUUID, path string, options downloadRespo
 			if requested, ok := value.(int64); ok && requested >= MinTransferChunkSize && requested <= MaxTransferChunkSize {
 				headerChunkSize = requested
 			}
+		}
+		c.Header("X-Content-Type-Options", "nosniff")
+		if disposition == "inline" {
+			c.Header("Content-Security-Policy", "sandbox")
 		}
 		c.Header("Content-Type", contentType)
 		c.Header("Content-Disposition", formatDownloadContentDisposition(disposition, name, options.OfficeCompatible))

@@ -30,8 +30,8 @@ func UpdateUser(c *gin.Context) {
 		api.RespondError(c, 400, "Invalid or missing request body: "+err.Error())
 		return
 	}
-	if req.Password == nil && req.Name == nil {
-		api.RespondError(c, 400, "At least one field (username or password) must be provided")
+	if req.Password == nil && req.Name == nil && req.SsoType == nil {
+		api.RespondError(c, 400, "At least one field (username, password, or sso_type) must be provided")
 		return
 	}
 	if req.Name != nil && len(*req.Name) < 3 {
@@ -42,12 +42,10 @@ func UpdateUser(c *gin.Context) {
 		api.RespondError(c, 400, "Password must be at least 6 characters long")
 		return
 	}
-	if req.Password != nil {
-		c.Set("2fa_code", req.TwoFa)
-		if err := api.VerifySensitive2FA(c); err != nil {
-			api.RespondError(c, 401, err.Error())
-			return
-		}
+	c.Set("2fa_code", req.TwoFa)
+	if err := api.VerifySensitive2FA(c); err != nil {
+		api.RespondError(c, 401, err.Error())
+		return
 	}
 	targetBefore, beforeErr := accounts.GetUserByUUID(req.Uuid)
 	if err := accounts.UpdateUser(req.Uuid, req.Name, req.Password, req.SsoType); err != nil {

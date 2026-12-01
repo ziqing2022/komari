@@ -19,6 +19,7 @@ import { HighlightPulse } from "@/components/motion";
 import { api, requestJson } from "@/lib/http";
 import { useRouteQuery } from "@/lib/routeData";
 import { DEFAULT_SETTINGS, settingsErrorText, settingsQuery } from "@/routeQueries/settings";
+import { secureRandomString } from "@/utils/random";
 import { saveSettings, serverError } from "./shared/request";
 
 export default function SiteSettings() {
@@ -264,12 +265,7 @@ export default function SiteSettings() {
           <div className="flex flex-row w-full gap-2">
             <Button
               onClick={async () => {
-                const chars =
-                  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-                let key = "";
-                for (let i = 0; i < 8; i++) {
-                  key += chars.charAt(Math.floor(Math.random() * chars.length));
-                }
+                const key = secureRandomString(8);
                 await saveSettings(
                   {
                     tempory_share_token: key,

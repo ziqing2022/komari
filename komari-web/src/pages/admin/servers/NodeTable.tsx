@@ -172,19 +172,33 @@ const NodeTable = ({
               strategy={verticalListSortingStrategy}
             >
               {/* content 层：增删行用 AnimatePresence，选中/拖拽重排由 dnd-kit 与 motion 同步 */}
-              <AnimatePresence initial={false}>
-              {localNodes.map((node) => (
-                <SortableRow
-                  key={node.uuid}
-                  node={node}
-                  dragDisabled={isFiltered}
-                  isSelected={selectedSet.has(node.uuid)}
-                  handleSelectNode={handleSelectNode}
-                  settings={settings}
-                  isSnapshotBackend={isSnapshotBackend}
-                />
-              ))}
-              </AnimatePresence>
+              {localNodes.length <= 60 ? (
+                <AnimatePresence initial={false}>
+                  {localNodes.map((node) => (
+                    <SortableRow
+                      key={node.uuid}
+                      node={node}
+                      dragDisabled={isFiltered}
+                      isSelected={selectedSet.has(node.uuid)}
+                      handleSelectNode={handleSelectNode}
+                      settings={settings}
+                      isSnapshotBackend={isSnapshotBackend}
+                    />
+                  ))}
+                </AnimatePresence>
+              ) : (
+                localNodes.map((node) => (
+                  <SortableRow
+                    key={node.uuid}
+                    node={node}
+                    dragDisabled={isFiltered}
+                    isSelected={selectedSet.has(node.uuid)}
+                    handleSelectNode={handleSelectNode}
+                    settings={settings}
+                    isSnapshotBackend={isSnapshotBackend}
+                  />
+                ))
+              )}
             </SortableContext>
           </TableBody>
         </Table>

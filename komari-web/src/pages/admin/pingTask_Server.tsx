@@ -33,6 +33,13 @@ export const ServerView = ({
 }) => {
   const { t } = useTranslation();
   const { nodeDetail } = useNodeDetails();
+  const { refresh } = usePingTask();
+  const [editingServer, setEditingServer] = React.useState<{
+    uuid: string;
+    name: string;
+  } | null>(null);
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
+  const [saving, setSaving] = React.useState(false);
 
   const sortedNodes = React.useMemo(
     () =>
@@ -45,80 +52,50 @@ export const ServerView = ({
     [nodeDetail]
   );
 
-  return (
-    <div className="km-page-admin-pingtask-server km-pingtask-server-list rounded-xl overflow-hidden">
-      <Table>
-        <TableHeader>
-          <TableHead className="w-48">{t("common.server")}</TableHead>
-          <TableHead>{t("ping.task")}</TableHead>
-        </TableHeader>
-        <TableBody>
-          {/* content 层：服务器行随刷新重排，进出场都有过渡 */}
-          {loading ? (
-            PLACEHOLDER_SERVERS.map((n) => (
-              <tr key={n.uuid} className="km-ui-table-row border-b border-[var(--accent-2)]">
-                <TableCell>{n.name}</TableCell>
-                <TableCell>{skeletonText(16)}</TableCell>
-              </tr>
-            ))
-          ) : (
-          <AnimatePresence initial={false}>
-          {sortedNodes.map((n) => (
-            <ServerRow
-              key={n.uuid}
-              nodeUuid={n.uuid}
-              nodeName={n.name}
-              pingTasks={pingTasks}
-            />
-          ))}
-          </AnimatePresence>
-          )}
-        </TableBody>
-      </Table>
-    </div>
-  );
-};
+  // Pre-index tasks per node once (O(T + N) instead of per-row O(N * T) scans).
+  const ownedTasksByNode = React.useMemo(() => {
+    const map = new Map<string, PingTask[]>();
+    for (const task of pingTasks) {
+      for (const uuid of task.clients || []) {
+        let list = map.get(uuid);
+        if (!list) {
+          list = [];
+          map.set(uuid, list);
+        }
+        list.push(task);
+      }
+    }
+    return map;
+  }, [pingTasks]);
 
-const ServerRow: React.FC<{
-  nodeUuid: string;
-  nodeName: string;
-  pingTasks: PingTask[];
-}> = ({ nodeUuid, nodeName, pingTasks }) => {
-  const { t } = useTranslation();
-  const { refresh } = usePingTask();
-  const [open, setOpen] = React.useState(false);
-  const [saving, setSaving] = React.useState(false);
-
-  // 当前服务器拥有的任务集合
-  const ownedTasks = React.useMemo(
-    () => pingTasks.filter((t) => t.clients?.includes(nodeUuid)),
-    [pingTasks, nodeUuid]
+  const selectableTasks = React.useMemo(
+    () => pingTasks.filter((t) => t.id !== undefined),
+    [pingTasks]
   );
 
-  // 编辑状态（所选任务 id 集合）
-  const [selectedIds, setSelectedIds] = React.useState<string[]>(
-    () => ownedTasks.filter((t) => t.id !== undefined).map((t) => String(t.id))
+  const openEditForServer = React.useCallback(
+    (uuid: string, name: string) => {
+      const owned = ownedTasksByNode.get(uuid) || [];
+      setSelectedIds(owned.filter((t) => t.id !== undefined).map((t) => String(t.id)));
+      setEditingServer({ uuid, name });
+    },
+    [ownedTasksByNode]
   );
-
-  // 若任务或服务器改变，重置选择
-  React.useEffect(() => {
-    setSelectedIds(
-      ownedTasks.filter((t) => t.id !== undefined).map((t) => String(t.id))
-    );
-  }, [ownedTasks]);
 
   const handleSave = () => {
+    if (!editingServer) return;
+    const nodeUuid = editingServer.uuid;
+    const selectedSet = new Set(selectedIds);
     setSaving(true);
-    // 收集需要更新的任务（ membership 发生变化 ）
     const toUpdate = pingTasks
       .filter((task) => task.id !== undefined)
       .filter((task) => {
         const hasBefore = !!task.clients?.includes(nodeUuid);
-        const hasAfter = selectedIds.includes(String(task.id));
-        return hasBefore !== hasAfter; // 仅当变化才提交
+        const hasAfter = selectedSet.has(String(task.id));
+        return hasBefore !== hasAfter;
       })
       .map((task) => {
-        const hasAfter = selectedIds.includes(String(task.id));
+        const hasAfter = selectedSet.has(String(task.id));
         const current = new Set(task.clients || []);
         if (hasAfter) current.add(nodeUuid);
         else current.delete(nodeUuid);
@@ -126,7 +103,6 @@ const ServerRow: React.FC<{
           id: task.id,
           name: task.name,
           type: task.type,
-           
           target: task.target!,
           default_on: task.default_on || false,
           clients: Array.from(current),
@@ -135,7 +111,7 @@ const ServerRow: React.FC<{
       });
 
     if (toUpdate.length === 0) {
-      setOpen(false);
+      setEditingServer(null);
       setSaving(false);
       return;
     }
@@ -143,87 +119,162 @@ const ServerRow: React.FC<{
     postPingTask("/api/admin/ping/edit", { tasks: toUpdate }, t)
       .then(() => {
         toast.success(t("common.updated_successfully"));
-        setOpen(false);
+        setEditingServer(null);
         refresh();
       })
       .catch((e) => toast.error(e.message))
       .finally(() => setSaving(false));
   };
 
-  const joined = ownedTasks.map((t) => t.name).join(", ");
-  const display = joined.length > 40 ? joined.slice(0, 40) + "..." : joined;
+  const renderRows = () =>
+    sortedNodes.map((n) => (
+      <ServerRow
+        key={n.uuid}
+        nodeUuid={n.uuid}
+        nodeName={n.name}
+        ownedTasks={ownedTasksByNode.get(n.uuid) || EMPTY_OWNED_TASKS}
+        animate={sortedNodes.length <= 50}
+        onEdit={openEditForServer}
+      />
+    ));
 
   return (
-    <motion.tr
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={MOTION_TRANSITION.fadeIn}
-      className="km-ui-table-row transition-colors border-b border-[var(--accent-2)] hover:bg-[var(--accent-2)]"
-    >
-      <TableCell>{nodeName}</TableCell>
-      <TableCell>
-        <Flex align="center" gap="2">
-          {ownedTasks.length > 0 ? display : t("common.none")}
-          <Dialog.Root open={open} onOpenChange={setOpen}>
-            <Dialog.Trigger>
-              <IconButton
-                variant="ghost"
-                title={t("common.select_tasks", "Select tasks")}
-                aria-label={t("common.select_tasks", "Select tasks")}
-              >
-                <MoreHorizontal size={16} />
-              </IconButton>
-            </Dialog.Trigger>
-            <Dialog.Content maxWidth="450px" className="km-pingtask-server-form">
-              <Dialog.Title>
-                {t("common.server")} - {nodeName}
-              </Dialog.Title>
-              <div className="mt-2">
-                <Selector
-                  value={selectedIds}
-                  onChange={setSelectedIds}
-                  items={[...pingTasks.filter((t) => t.id !== undefined)]}
-                  getId={(task) => String(task.id)}
-                  getLabel={(task) => (
-                    <span className="text-sm">
-                      {task.name}
-                      {task.default_on && (
-                        <span className="ml-2 text-xs text-accent-11">
-                          {t("ping.default_on_short")}
-                        </span>
-                      )}
-                      <span className="ml-2 text-xs text-gray-500">
-                        {task.type}/{task.interval}s
-                      </span>
+    <div className="km-page-admin-pingtask-server km-pingtask-server-list rounded-xl overflow-hidden">
+      <Table>
+        <TableHeader>
+          <TableHead className="w-48">{t("common.server")}</TableHead>
+          <TableHead>{t("ping.task")}</TableHead>
+        </TableHeader>
+        <TableBody>
+          {loading ? (
+            PLACEHOLDER_SERVERS.map((n) => (
+              <tr key={n.uuid} className="km-ui-table-row border-b border-[var(--accent-2)]">
+                <TableCell>{n.name}</TableCell>
+                <TableCell>{skeletonText(16)}</TableCell>
+              </tr>
+            ))
+          ) : sortedNodes.length <= 50 ? (
+            <AnimatePresence initial={false}>{renderRows()}</AnimatePresence>
+          ) : (
+            renderRows()
+          )}
+        </TableBody>
+      </Table>
+
+      <Dialog.Root
+        open={editingServer !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditingServer(null);
+        }}
+      >
+        <Dialog.Content maxWidth="450px" className="km-pingtask-server-form">
+          <Dialog.Title>
+            {t("common.server")} - {editingServer?.name}
+          </Dialog.Title>
+          <div className="mt-2">
+            <Selector
+              value={selectedIds}
+              onChange={setSelectedIds}
+              items={selectableTasks}
+              getId={(task) => String(task.id)}
+              getLabel={(task) => (
+                <span className="text-sm">
+                  {task.name}
+                  {task.default_on && (
+                    <span className="ml-2 text-xs text-accent-11">
+                      {t("ping.default_on_short")}
                     </span>
                   )}
-                  headerLabel={t("ping.task")}
-                  searchPlaceholder={t("common.search", { defaultValue: "Search" })}
-                  filterItem={(item, keyword) =>
-                    String(item.name).toLowerCase().includes(keyword.toLowerCase())
-                  }
-                />
-              </div>
-              <Flex gap="2" justify="end" mt="5">
-                <Dialog.Close>
-                  <Button
-                    variant="soft"
-                    color="gray"
-                    type="button"
-                    onClick={() => setOpen(false)}
-                  >
-                    {t("common.cancel")}
-                  </Button>
-                </Dialog.Close>
-                <Button onClick={handleSave} disabled={saving}>
-                  {t("common.save")}
-                </Button>
-              </Flex>
-            </Dialog.Content>
-          </Dialog.Root>
-        </Flex>
-      </TableCell>
-    </motion.tr>
+                  <span className="ml-2 text-xs text-gray-500">
+                    {task.type}/{task.interval}s
+                  </span>
+                </span>
+              )}
+              headerLabel={t("ping.task")}
+              searchPlaceholder={t("common.search", { defaultValue: "Search" })}
+              filterItem={(item, keyword) =>
+                String(item.name).toLowerCase().includes(keyword.toLowerCase())
+              }
+            />
+          </div>
+          <Flex gap="2" justify="end" mt="5">
+            <Dialog.Close>
+              <Button
+                variant="soft"
+                color="gray"
+                type="button"
+                onClick={() => setEditingServer(null)}
+              >
+                {t("common.cancel")}
+              </Button>
+            </Dialog.Close>
+            <Button onClick={handleSave} disabled={saving}>
+              {t("common.save")}
+            </Button>
+          </Flex>
+        </Dialog.Content>
+      </Dialog.Root>
+    </div>
   );
 };
+
+const EMPTY_OWNED_TASKS: PingTask[] = [];
+
+const ServerRow = React.memo(
+  ({
+    nodeUuid,
+    nodeName,
+    ownedTasks,
+    animate,
+    onEdit,
+  }: {
+    nodeUuid: string;
+    nodeName: string;
+    ownedTasks: PingTask[];
+    animate: boolean;
+    onEdit: (uuid: string, name: string) => void;
+  }) => {
+    const { t } = useTranslation();
+    const joined = ownedTasks.map((t) => t.name).join(", ");
+    const display = joined.length > 40 ? joined.slice(0, 40) + "..." : joined;
+    const cells = (
+      <>
+        <TableCell>{nodeName}</TableCell>
+        <TableCell>
+          <Flex align="center" gap="2">
+            {ownedTasks.length > 0 ? display : t("common.none")}
+            <IconButton
+              variant="ghost"
+              title={t("common.select_tasks", "Select tasks")}
+              aria-label={t("common.select_tasks", "Select tasks")}
+              onClick={() => onEdit(nodeUuid, nodeName)}
+            >
+              <MoreHorizontal size={16} />
+            </IconButton>
+          </Flex>
+        </TableCell>
+      </>
+    );
+
+    if (!animate) {
+      return (
+        <tr className="km-ui-table-row transition-colors border-b border-[var(--accent-2)] hover:bg-[var(--accent-2)]">
+          {cells}
+        </tr>
+      );
+    }
+
+    return (
+      <motion.tr
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={MOTION_TRANSITION.fadeIn}
+        className="km-ui-table-row transition-colors border-b border-[var(--accent-2)] hover:bg-[var(--accent-2)]"
+      >
+        {cells}
+      </motion.tr>
+    );
+  }
+);
+ServerRow.displayName = "ServerRow";

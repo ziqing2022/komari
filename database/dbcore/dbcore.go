@@ -16,6 +16,7 @@ import (
 	"github.com/komari-monitor/komari/internal/migrations"
 	"github.com/komari-monitor/komari/internal/sqlitetune"
 	logger "github.com/komari-monitor/komari/utils/log"
+	"github.com/komari-monitor/komari/utils/safezip"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -116,7 +117,7 @@ func removeAllInDirExcept(dir string, exclude map[string]struct{}) error {
 	return nil
 }
 
-// unzipToDir 将 zipPath 解压到 dstDir，包含路径遍历保护
+// unzipToDir 将 zipPath 解压到 dstDir，包含路径遍历、符号链接与体积限制保护
 func unzipToDir(zipPath, dstDir string) error {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
@@ -124,45 +125,11 @@ func unzipToDir(zipPath, dstDir string) error {
 	}
 	defer zr.Close()
 
-	if err := os.MkdirAll(dstDir, 0755); err != nil {
-		return err
-	}
-	absDst, _ := filepath.Abs(dstDir)
-
-	for _, f := range zr.File {
-		// 构造目标路径并做路径遍历保护
-		cleanName := filepath.Clean(f.Name)
-		targetPath := filepath.Join(absDst, cleanName)
-		if !strings.HasPrefix(targetPath, absDst+string(os.PathSeparator)) && targetPath != absDst {
-			return fmt.Errorf("illegal file path in zip: %s", f.Name)
-		}
-		if f.FileInfo().IsDir() {
-			if err := os.MkdirAll(targetPath, 0755); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
-			return err
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return err
-		}
-		out, err := os.Create(targetPath)
-		if err != nil {
-			rc.Close()
-			return err
-		}
-		if _, err := io.Copy(out, rc); err != nil {
-			out.Close()
-			rc.Close()
-			return err
-		}
-		out.Close()
-		rc.Close()
-	}
-	return nil
+	return safezip.Extract(zr.File, dstDir, safezip.Limits{
+		MaxFiles:     100_000,
+		MaxFileSize:  4 << 30,
+		MaxTotalSize: 4 << 30,
+	})
 }
 
 var (

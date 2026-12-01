@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/komari-monitor/komari/database/auditlog"
 	"github.com/komari-monitor/komari/database/dbcore"
 	"github.com/komari-monitor/komari/database/models"
 	"github.com/komari-monitor/komari/internal/config"
+	"github.com/komari-monitor/komari/utils/safezip"
 	"github.com/komari-monitor/komari/web/api"
 	"github.com/komari-monitor/komari/web/public"
 )
@@ -109,6 +111,14 @@ func DeleteTheme(c *gin.Context) {
 // SetTheme 设置主题
 func SetTheme(c *gin.Context) {
 	themeName := c.Query("theme")
+	if themeName == "" {
+		var body struct {
+			Theme string `json:"theme"`
+		}
+		if err := c.ShouldBindJSON(&body); err == nil {
+			themeName = body.Theme
+		}
+	}
 	if themeName == "" {
 		api.RespondError(c, http.StatusBadRequest, "主题名称不能为空")
 		return
@@ -204,71 +214,25 @@ func extractAndValidateTheme(zipPath string) (models.Theme, error) {
 		return themeInfo, fmt.Errorf("创建主题目录失败: %v", err)
 	}
 
-	// 解压文件到主题目录
-	for _, f := range r.File {
-		path := filepath.Join(themeDir, f.Name)
-
-		// 安全检查，防止路径遍历攻击
-		if !strings.HasPrefix(path, filepath.Clean(themeDir)+string(os.PathSeparator)) {
-			continue
-		}
-
-		if f.FileInfo().IsDir() {
-			// Always create directories with 0755. Theme archives are often
-			// built on systems where directory entries end up with 0664 (no
-			// execute bit); reusing that mode makes the directory unreadable
-			// and every subsequent file write inside it fails with EACCES.
-			os.MkdirAll(path, 0o755)
-			continue
-		}
-
-		// 创建目录
-		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-			return themeInfo, fmt.Errorf("创建目录失败: %v", err)
-		}
-
-		// 解压文件
-		rc, err := f.Open()
-		if err != nil {
-			return themeInfo, fmt.Errorf("打开压缩文件失败: %v", err)
-		}
-
-		outFile, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.FileInfo().Mode())
-		if err != nil {
-			rc.Close()
-			return themeInfo, fmt.Errorf("创建文件失败: %v", err)
-		}
-
-		_, err = io.Copy(outFile, rc)
-		outFile.Close()
-		rc.Close()
-
-		if err != nil {
-			return themeInfo, fmt.Errorf("解压文件失败: %v", err)
-		}
+	// 安全解压文件到主题目录（含路径遍历、符号链接、文件权限与体积上限校验）
+	if err := safezip.Extract(r.File, themeDir, themeZipLimits()); err != nil {
+		_ = os.RemoveAll(themeDir)
+		return themeInfo, fmt.Errorf("解压主题失败: %v", err)
 	}
 
 	return themeInfo, nil
 }
 
+func themeZipLimits() safezip.Limits {
+	return safezip.Limits{
+		MaxFiles:     maxThemeArchiveFiles,
+		MaxFileSize:  maxThemeFileSize,
+		MaxTotalSize: maxThemeExtractedSize,
+	}
+}
+
 func validateThemeArchive(files []*zip.File) error {
-	if len(files) > maxThemeArchiveFiles {
-		return fmt.Errorf("主题压缩包文件数量超过 %d 个限制", maxThemeArchiveFiles)
-	}
-	var total uint64
-	for _, file := range files {
-		if file.FileInfo().IsDir() {
-			continue
-		}
-		if file.UncompressedSize64 > maxThemeFileSize {
-			return fmt.Errorf("主题文件 %s 超过 %d 字节限制", file.Name, maxThemeFileSize)
-		}
-		total += file.UncompressedSize64
-		if total > maxThemeExtractedSize {
-			return fmt.Errorf("主题解压后总大小超过 %d 字节限制", maxThemeExtractedSize)
-		}
-	}
-	return nil
+	return safezip.Validate(files, themeZipLimits())
 }
 
 // loadThemeConfig 加载主题配置
@@ -333,12 +297,11 @@ func getGitHubReleaseDownloadURL(owner, repo string) (string, error) {
 		return "", errors.New("GitHub仓库所有者和仓库名称不能为空")
 	}
 
-	// 构建GitHub API URL
-	// 使用GitHub API获取最新release信息
-	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", owner, repo)
+	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", url.PathEscape(owner), url.PathEscape(repo))
 
-	// 发送HTTP GET请求
-	resp, err := http.Get(apiURL)
+	// 发送HTTP GET请求（带超时）
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Get(apiURL)
 	if err != nil {
 		return "", fmt.Errorf("获取GitHub release信息失败: %v", err)
 	}
@@ -564,13 +527,22 @@ func UpdateTheme(c *gin.Context) {
 	// 3. 用户提供的新URL下载
 	// 4. 用户提供的GitHub仓库信息，获取最新release下载
 
-	// 临时文件名
-	tempFile := filepath.Join(os.TempDir(), "downloaded_theme.zip")
-	if err := os.WriteFile(tempFile, themeData, 0644); err != nil {
-		api.RespondError(c, http.StatusInternalServerError, "保存文件失败: "+err.Error())
+	tmpFH, err := os.CreateTemp("", "komari-downloaded-theme-*.zip")
+	if err != nil {
+		api.RespondError(c, http.StatusInternalServerError, "创建临时文件失败: "+err.Error())
 		return
 	}
+	tempFile := tmpFH.Name()
+	_, writeErr := tmpFH.Write(themeData)
+	closeErr := tmpFH.Close()
 	defer os.Remove(tempFile)
+	if writeErr != nil || closeErr != nil {
+		if writeErr == nil {
+			writeErr = closeErr
+		}
+		api.RespondError(c, http.StatusInternalServerError, "保存文件失败: "+writeErr.Error())
+		return
+	}
 
 	// 解压ZIP文件并验证
 	updatedThemeInfo, err := extractAndValidateTheme(tempFile)
@@ -691,13 +663,22 @@ func ImportTheme(c *gin.Context) {
 		return
 	}
 
-	// 保存到临时文件
-	tempFile := filepath.Join(os.TempDir(), "import_theme.zip")
-	if err := os.WriteFile(tempFile, themeData, 0644); err != nil {
-		api.RespondError(c, http.StatusInternalServerError, "保存文件失败: "+err.Error())
+	tmpFH, err := os.CreateTemp("", "komari-import-theme-*.zip")
+	if err != nil {
+		api.RespondError(c, http.StatusInternalServerError, "创建临时文件失败: "+err.Error())
 		return
 	}
+	tempFile := tmpFH.Name()
+	_, writeErr := tmpFH.Write(themeData)
+	closeErr := tmpFH.Close()
 	defer os.Remove(tempFile)
+	if writeErr != nil || closeErr != nil {
+		if writeErr == nil {
+			writeErr = closeErr
+		}
+		api.RespondError(c, http.StatusInternalServerError, "保存文件失败: "+writeErr.Error())
+		return
+	}
 
 	// preview模式：仅解析并返回主题信息
 	preview := c.Query("preview")

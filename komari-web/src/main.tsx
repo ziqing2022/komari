@@ -43,7 +43,8 @@ const App = () => {
     const tempKey = params.get("temp_key");
 
     if (tempKey) {
-      document.cookie = `temp_key=${tempKey}; path=/; max-age=${60 * 60 * 24 * 365 * 100}`;
+      const secureFlag = window.location.protocol === "https:" ? "; Secure" : "";
+      document.cookie = `temp_key=${encodeURIComponent(tempKey)}; path=/; max-age=${60 * 60 * 24 * 365 * 100}; SameSite=Lax${secureFlag}`;
       params.delete("temp_key");
       window.history.replaceState(
         {},

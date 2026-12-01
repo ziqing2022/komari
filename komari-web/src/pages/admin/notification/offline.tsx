@@ -28,6 +28,7 @@ import {
   Switch,
   TextField,
 } from "@radix-ui/themes";
+import { sanitizeHtml } from "@/utils/sanitizeHtml";
 import { toast } from "sonner";
 import { Skeletonize, skeletonText } from "@/components/ui/skeleton";
 import Tips from "@/components/ui/tips";
@@ -159,6 +160,7 @@ const InnerLayout = () => {
 
   // 批量修改
   const handleBatchEdit = (values: OfflineEditValues) => {
+    if (selected.length === 0) return;
     setBatchLoading(true);
     const payload = selected.map((id) => ({
       client: id,
@@ -167,24 +169,23 @@ const InnerLayout = () => {
       grace_period: values.grace_period,
     }));
     postOfflineEdit(payload)
-      .then((res) => {
+      .then(async (res) => {
         if (!res.ok) {
-          toast.error(
-            "Failed to update offline notifications: " + res.statusText
-          );
-        } else {
-          toast.success(t("common.updated_successfully"));
+          const errBody = await res.json().catch(() => null);
+          throw new Error(errBody?.message || res.statusText || `HTTP ${res.status}`);
         }
         return res.json();
       })
       .then(() => {
-        setBatchLoading(false);
+        toast.success(t("common.updated_successfully"));
         setBatchDialogOpen(false);
         refresh();
       })
       .catch((error) => {
         console.error("Error updating offline notifications:", error);
         toast.error(t("common.error", { message: error.message }));
+      })
+      .finally(() => {
         setBatchLoading(false);
       });
   };
@@ -263,7 +264,7 @@ const InnerLayout = () => {
           </Flex>
           <label className="km-notification-offline-preview text-sm text-muted-foreground">
             <span
-              dangerouslySetInnerHTML={{ __html: t("notification.offline.tips") }}
+              dangerouslySetInnerHTML={{ __html: sanitizeHtml(t("notification.offline.tips")) }}
             />
           </label>
         </div>
@@ -289,12 +290,34 @@ const OfflineNotificationTable = ({
   const { offlineNotification } = useOfflineNotification();
   const { nodeDetail } = useNodeDetails();
   const { t } = useTranslation();
+  const notificationByClient = React.useMemo(() => {
+    const map = new Map<string, OfflineNotification>();
+    for (const item of offlineNotification) {
+      map.set(item.client, item);
+    }
+    return map;
+  }, [offlineNotification]);
+  const selectedSet = React.useMemo(() => new Set(selected), [selected]);
+  const { refresh } = useOfflineNotification();
+  const [editingTarget, setEditingTarget] = React.useState<{
+    uuid: string;
+    notification?: OfflineNotification;
+  } | null>(null);
+  const [editSaving, setEditSaving] = React.useState(false);
+
   // 加载中只渲染占位行：两个请求先后到达时，真实行不会和占位行同时出现（表格瞬间变高）
-  const filtered = loading ? [] : [...nodeDetail]
-    .sort((a, b) => a.weight - b.weight)
-    .filter((node) => node.name.toLowerCase().includes(search.toLowerCase()));
+  const filtered = React.useMemo(
+    () =>
+      loading
+        ? []
+        : [...nodeDetail]
+            .sort((a, b) => a.weight - b.weight)
+            .filter((node) => node.name.toLowerCase().includes(search.toLowerCase())),
+    [loading, nodeDetail, search],
+  );
   return (
-    // 占位行数 -> 真实节点数：表格高度弹簧过渡
+    <>
+    {/* 占位行数 -> 真实节点数：表格高度弹簧过渡 */}
     <AutoHeight className="rounded-lg overflow-hidden">
       <Skeletonize loading={loading} className="km-setting-card-skeleton">
       <Table>
@@ -345,73 +368,52 @@ const OfflineNotificationTable = ({
                 </TableRow>
               ))
             : null}
-          {/* content 层：搜索过滤时行用 layout 弹簧跟随，进出场都过渡 */}
+          {/* content 层：搜索过滤时行用 layout 弹簧跟随（>50 行时跳过 stagger 延迟以保障流畅度） */}
           <AnimatePresence initial={false}>
-          {filtered.map((node, index) => (
+          {filtered.map((node, index) => {
+            const noti = notificationByClient.get(node.uuid);
+            const isEnabled = Boolean(noti?.enable);
+            const gracePeriod = noti?.grace_period || 300;
+            const lastNotified = noti?.last_notified;
+            return (
             <motion.tr
               key={node.uuid}
-              initial={{ opacity: 0 }}
+              initial={filtered.length > 50 ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{
-                ...MOTION_TRANSITION.fadeIn,
-                delay: Math.min(index * 0.012, 0.1),
-              }}
+              transition={
+                filtered.length > 50
+                  ? { duration: 0 }
+                  : { ...MOTION_TRANSITION.fadeIn, delay: Math.min(index * 0.012, 0.1) }
+              }
               className="km-ui-table-row transition-colors border-b border-[var(--accent-2)] hover:bg-[var(--accent-2)]"
             >
               <TableCell>
                 <Checkbox
-                  checked={selected.includes(node.uuid)}
+                  checked={selectedSet.has(node.uuid)}
                   onCheckedChange={(checked) => {
                     if (checked) {
-                      onSelectionChange([...selected, node.uuid]);
+                      onSelectionChange(selectedSet.has(node.uuid) ? selected : [...selected, node.uuid]);
                     } else {
-                      onSelectionChange(
-                        selected.filter((id) => id !== node.uuid)
-                      );
+                      onSelectionChange(selected.filter((id) => id !== node.uuid));
                     }
                   }}
                 />
               </TableCell>
               <TableCell>{node.name}</TableCell>
               <TableCell>
-                {/* feedback 层：启用/停用真的翻转时才翻一下 */}
-                <StatusFeedback
-                  state={Boolean(
-                    offlineNotification.find((n) => n.client === node.uuid)
-                      ?.enable
-                  )}
-                >
-                  <Badge
-                    color={
-                      offlineNotification.find((n) => n.client === node.uuid)
-                        ?.enable
-                        ? "green"
-                        : "red"
-                    }
-                  >
-                    {offlineNotification.find((n) => n.client === node.uuid)
-                      ?.enable
-                      ? t("common.enabled")
-                      : t("common.disabled")}
+                <StatusFeedback state={isEnabled}>
+                  <Badge color={isEnabled ? "green" : "red"}>
+                    {isEnabled ? t("common.enabled") : t("common.disabled")}
                   </Badge>
                 </StatusFeedback>
               </TableCell>
-              {/* <TableCell>
-                {offlineNotification.find((n) => n.client === node.uuid)
-                  ?.cooldown || 1800}{" "}
-                {t("nodeCard.time_second")}
-              </TableCell> */}
               <TableCell>
-                {offlineNotification.find((n) => n.client === node.uuid)
-                  ?.grace_period || 300}
+                {gracePeriod}
                 {t("nodeCard.time_second")}
               </TableCell>
               <TableCell>
                 {(() => {
-                  const lastNotified = offlineNotification.find(
-                    (n) => n.client === node.uuid
-                  )?.last_notified;
                   if (!lastNotified) return "-";
                   const date = new Date(lastNotified);
                   if (date.getFullYear() < 3)
@@ -420,75 +422,62 @@ const OfflineNotificationTable = ({
                 })()}
               </TableCell>
               <TableCell>
-                <ActionButtons
-                  offlineNotifications={offlineNotification.find(
-                    (n) => n.client === node.uuid
-                  )}
-                />
+                <Flex gap="2" align="center">
+                  <IconButton
+                    variant="ghost"
+                    title={t("common.edit", "Edit")}
+                    aria-label={t("common.edit", "Edit")}
+                    onClick={() => setEditingTarget({ uuid: node.uuid, notification: noti })}
+                  >
+                    <Pencil size={16} />
+                  </IconButton>
+                </Flex>
               </TableCell>
             </motion.tr>
-          ))}
+            );
+          })}
           </AnimatePresence>
         </TableBody>
       </Table>
       </Skeletonize>
     </AutoHeight>
-  );
-};
 
-const ActionButtons = ({
-  offlineNotifications,
-}: {
-  offlineNotifications: OfflineNotification | undefined;
-}) => {
-  const { t } = useTranslation();
-  const { refresh } = useOfflineNotification();
-  const [editOpen, setEditOpen] = React.useState(false);
-  const [editSaving, setEditSaving] = React.useState(false);
-
-  return (
-    <Flex gap="2" align="center">
-      <Dialog.Root open={editOpen} onOpenChange={setEditOpen}>
-        <Dialog.Trigger>
-          <IconButton
-            variant="ghost"
-            title={t("common.edit", "Edit")}
-            aria-label={t("common.edit", "Edit")}
-          >
-            <Pencil size={16} />
-          </IconButton>
-        </Dialog.Trigger>
-        <Dialog.Content>
-          <Dialog.Title>{t("common.edit")}</Dialog.Title>
+    <Dialog.Root
+      open={editingTarget !== null}
+      onOpenChange={(open) => {
+        if (!open) setEditingTarget(null);
+      }}
+    >
+      <Dialog.Content>
+        <Dialog.Title>{t("common.edit")}</Dialog.Title>
+        {editingTarget && (
           <NotificationEditForm
             initialValues={{
-              enable: offlineNotifications?.enable ?? false,
-              cooldown: offlineNotifications?.cooldown ?? 1800,
-              grace_period: offlineNotifications?.grace_period ?? 300,
+              enable: editingTarget.notification?.enable ?? false,
+              cooldown: editingTarget.notification?.cooldown ?? 1800,
+              grace_period: editingTarget.notification?.grace_period ?? 300,
             }}
             loading={editSaving}
             onSubmit={(values) => {
+              if (!editingTarget.uuid) return;
               setEditSaving(true);
               postOfflineEdit([
                 {
-                  client: offlineNotifications?.client,
+                  client: editingTarget.uuid,
                   ...values,
                 },
               ])
-                .then((res) => {
+                .then(async (res) => {
                   if (!res.ok) {
-                    toast.error(
-                      "Failed to save offline notification settings: " +
-                        res.statusText
-                    );
+                    const errBody = await res.json().catch(() => null);
+                    throw new Error(errBody?.message || res.statusText || `HTTP ${res.status}`);
                   }
-                  toast.success(t("common.updated_successfully"));
                   return res.json();
                 })
                 .then(() => {
-                  setEditOpen(false);
+                  toast.success(t("common.updated_successfully"));
+                  setEditingTarget(null);
                   refresh();
-                  setEditSaving(false);
                 })
                 .catch((error) => {
                   console.error(
@@ -496,13 +485,17 @@ const ActionButtons = ({
                     error
                   );
                   toast.error(t("common.error", { message: error.message }));
+                })
+                .finally(() => {
+                  setEditSaving(false);
                 });
             }}
-            onCancel={() => setEditOpen(false)}
+            onCancel={() => setEditingTarget(null)}
           />
-        </Dialog.Content>
-      </Dialog.Root>
-    </Flex>
+        )}
+      </Dialog.Content>
+    </Dialog.Root>
+    </>
   );
 };
 

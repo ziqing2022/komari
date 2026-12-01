@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { motion } from "motion/react";
 import { SURFACE_MOTION } from "@/lib/motion";
+import { encodeSafePathSegments } from "@/utils/sanitizeHtml";
 
 // 插件公开页面（visibility=public）：通过公开路由直接访问，不进导航。
 // 内容来自无需鉴权的 /api/plugin/:short/* 后端路由。
@@ -11,7 +12,8 @@ export default function PluginPage() {
   const params = useParams<{ short: string; "*": string }>();
   const short = params.short;
   const filepath = params["*"];
-  if (!short || !filepath) {
+  const encodedPath = filepath ? encodeSafePathSegments(filepath) : null;
+  if (!short || !encodedPath || short.includes("/") || short.includes("..")) {
     return (
       <motion.div
         initial={SURFACE_MOTION.route.initial}
@@ -24,7 +26,7 @@ export default function PluginPage() {
       </motion.div>
     );
   }
-  const src = `/api/plugin/${encodeURIComponent(short)}/${filepath}`;
+  const src = `/api/plugin/${encodeURIComponent(short)}/${encodedPath}`;
   return (
     <motion.div
       // surface 层：插件页整页淡入，iframe 本身不做任何位移（避免重绘闪烁）

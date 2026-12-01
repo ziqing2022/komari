@@ -107,13 +107,14 @@ const Node = React.memo(
     </Skeletonize>
   );
   //const totalTraffic = formatBytes(liveData.network.totalUp + liveData.network.totalDown);
+  const isLargeList = Array.isArray(layoutDependency) && layoutDependency.length > 60;
   return (
     <motion.div
       ref={ref}
-      layout={layoutDependency && layoutDependency.length <= 60 ? "position" : false}
+      layout={!isLargeList ? "position" : false}
       layoutDependency={layoutDependency}
       exit={
-        layoutDependency && layoutDependency.length <= 60
+        !isLargeList
           ? {
               opacity: 0,
               scale: 0.97,

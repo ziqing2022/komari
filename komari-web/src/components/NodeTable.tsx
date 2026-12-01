@@ -429,6 +429,8 @@ const NodeTableRow = React.memo(({
     </Skeletonize>
   );
 
+  const isLargeList = Array.isArray(layoutDependency) && layoutDependency.length > 60;
+
   return (
     <>
       {/*
@@ -438,12 +440,12 @@ const NodeTableRow = React.memo(({
       */}
       <motion.tr
         data-slot="table-row"
-        layout={layoutDependency && layoutDependency.length <= 60 ? "position" : false}
+        layout={!isLargeList ? "position" : false}
         layoutDependency={layoutDependency}
-        initial={layoutDependency && layoutDependency.length > 60 ? false : { opacity: 0 }}
+        initial={isLargeList ? false : { opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={
-          layoutDependency && layoutDependency.length <= 60
+          !isLargeList
             ? { opacity: 0, transition: MOTION_TRANSITION.fadeOut }
             : undefined
         }
